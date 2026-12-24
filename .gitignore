@@ -28,6 +28,10 @@ captures/
 logs/
 .debug_artifacts/
 
+# Signing material (injected from GitHub Secrets during CI)
+keystore.properties
+keystore/
+
 # Local workspace / scratch content
 .tmp_*/
 .venv-pdf/

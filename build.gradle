@@ -5,13 +5,17 @@ alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
 }
 
+// Every CI build gets a strictly increasing versionCode (1000 + GitHub run number),
+// so artifacts signed with the stable keystore always install as an in-place update.
+def ciRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
+
 ext {
     compileSdkVersion = 35
     targetSdkVersion = 28 
 
     minSdk = 21
-    versionCode = 490
-    versionName = "4.9"
+    versionCode = 1000 + ciRunNumber
+    versionName = ciRunNumber > 0 ? "5.0.${ciRunNumber}" : "5.0.0"
     xVersion = '1.1.0'
     hiddenApiBypass = '4.3'
 }

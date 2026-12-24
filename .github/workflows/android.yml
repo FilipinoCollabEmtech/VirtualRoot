@@ -10,6 +10,9 @@ concurrency:
   group: android-build-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,13 +27,40 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "platform-tools"
+          set -e
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n1 || true)"
+          fi
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "platform-tools"
+          ls "$ANDROID_HOME/ndk"
+
+      - name: Decode stable signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -e
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::KEYSTORE_BASE64 secret is missing; refusing to build an artifact that cannot update the installed app."
+            exit 1
+          fi
+          mkdir -p keystore
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore/virtualroot-release.p12
+          cat > keystore.properties <<EOF
+          storeFile=keystore/virtualroot-release.p12
+          storePassword=${KEYSTORE_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASSWORD}
+          EOF
+          ls -la keystore
 
       - name: Cache Gradle
         uses: actions/cache@v4
@@ -42,21 +72,54 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Build debug APK
+      - name: Build signed release APK
         run: |
+          set -o pipefail
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: Collect APK
         run: |
+          set -e
           mkdir -p artifacts
-          cp app/build/outputs/apk/debug/*.apk artifacts/ 2>/dev/null || true
+          ls -la app/build/outputs/apk/release/ || true
+          UNIVERSAL="$(ls app/build/outputs/apk/release/*universal*.apk 2>/dev/null | head -n1 || true)"
+          if [ -z "$UNIVERSAL" ]; then
+            UNIVERSAL="$(ls app/build/outputs/apk/release/*arm64-v8a*.apk 2>/dev/null | head -n1 || true)"
+          fi
+          if [ -z "$UNIVERSAL" ]; then
+            UNIVERSAL="$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | head -n1 || true)"
+          fi
+          echo "Picked APK: $UNIVERSAL"
+          cp "$UNIVERSAL" artifacts/VirtualRoot.apk
+          sha256sum artifacts/VirtualRoot.apk | tee artifacts/VirtualRoot.apk.sha256
           ls -la artifacts
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: virtualroot-debug-${{ github.run_number }}
-          path: artifacts/*.apk
+          name: VirtualRoot
+          path: artifacts/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish rolling latest release
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest build
+          body: |
+            Automated signed build from commit ${{ github.sha }} (run ${{ github.run_number }}).
+          files: artifacts/VirtualRoot.apk
+          prerelease: false
+          make_latest: true

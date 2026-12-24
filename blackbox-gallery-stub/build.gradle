@@ -3,6 +3,18 @@ plugins {
     alias(libs.plugins.jetbrains.kotlin.android)
 }
 
+def stubSigningProps = new Properties()
+def stubSigningFile = rootProject.file("keystore.properties")
+if (stubSigningFile.isFile()) {
+    stubSigningFile.withInputStream { stubSigningProps.load(it) }
+}
+def stubStoreFile = stubSigningProps.getProperty("storeFile")
+def stubStorePassword = stubSigningProps.getProperty("storePassword")
+def stubKeyAlias = stubSigningProps.getProperty("keyAlias")
+def stubKeyPassword = stubSigningProps.getProperty("keyPassword")
+def stubSigningConfigured = [stubStoreFile, stubStorePassword, stubKeyAlias, stubKeyPassword]
+        .every { it != null && !it.trim().isEmpty() }
+
 android {
     namespace 'com.onebitmonochrome.blackboxgallery'
     compileSdk rootProject.ext.compileSdkVersion
@@ -11,13 +23,32 @@ android {
         applicationId "com.onebitmonochrome.blackboxgallery"
         minSdk rootProject.ext.minSdk
         targetSdk rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode rootProject.ext.versionCode
+        versionName rootProject.ext.versionName
+    }
+
+    signingConfigs {
+        if (stubSigningConfigured) {
+            release {
+                storeFile rootProject.file(stubStoreFile)
+                storePassword stubStorePassword
+                keyAlias stubKeyAlias
+                keyPassword stubKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
+            if (stubSigningConfigured) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
+        }
+        debug {
+            if (stubSigningConfigured) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 
