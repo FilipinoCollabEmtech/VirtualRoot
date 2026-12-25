@@ -226,4 +226,19 @@
     <string name="share_logs_chooser_title">Share debug logs</string>
     <string name="share_logs_preparing">Preparing logs...</string>
     <string name="share_logs_failed">Failed to prepare logs</string>
+
+    <string name="debug_console_menu">Debug Root Console</string>
+    <string name="debug_console_title">Debug Root Console</string>
+    <string name="debug_console_summary">Inspect fake root from inside running guest processes. The toggle applies to this profile; restart guest apps to apply it. Diagnostics queries each running guest process in-process and reports identity, fake su, root artifacts, properties, packages and permission checks.</string>
+    <string name="debug_console_fake_root_switch">Fake root for this profile</string>
+    <string name="debug_console_processes">Running guest processes</string>
+    <string name="debug_console_no_processes">No running guest processes. Launch an app inside VirtualRoot first.</string>
+    <string name="debug_console_refresh">Refresh Processes</string>
+    <string name="debug_console_run">Run In-Process Diagnostics</string>
+    <string name="debug_console_copy">Copy Report</string>
+    <string name="debug_console_running">Running diagnostics on %1$d guest process(es)...</string>
+    <string name="debug_console_no_response">No response from guest process (not running, or its debug agent is not active).</string>
+    <string name="debug_console_copied">Report copied to clipboard</string>
+    <string name="debug_console_report_header">VirtualRoot Debug Root Console report</string>
+    <string name="debug_console_host_section">Host process</string>
 </resources>

@@ -59,6 +59,13 @@ public class NativeCore {
      */
     public static native void setFakeRootEnabled(boolean enabled, String helperScriptPath);
 
+    /**
+     * Native diagnostics for the fake-root layer: live libc probe values (getuid/geteuid/access/
+     * stat), hook installation status and hook hit counters as newline separated {@code key=value}
+     * lines. Never throws; returns an empty string when the native library is unavailable.
+     */
+    public static native String nativeDiagnostics();
+
 
     @Keep
     public static int getCallingUid(int origCallingUid) {

@@ -60,6 +60,19 @@ public final class FakeRootArtifacts {
             "/data/data/com.noshufou.android.su",
     };
 
+    /**
+     * Subset of {@link #ROOT_PATHS} that are directories. Mirrored in FakeRootHook.cpp.
+     */
+    private static final String[] ROOT_DIRECTORIES = new String[]{
+            "/sbin/.magisk",
+            "/data/adb/magisk",
+            "/data/adb/modules",
+            "/data/adb/su",
+            "/data/data/com.topjohnwu.magisk",
+            "/data/data/eu.chainfire.supersu",
+            "/data/data/com.noshufou.android.su",
+    };
+
     private static final String[] ROOT_PACKAGES = new String[]{
             "com.topjohnwu.magisk",
             "com.noshufou.android.su",
@@ -109,6 +122,26 @@ public final class FakeRootArtifacts {
             }
         }
         return false;
+    }
+
+    public static boolean isRootArtifactDirectory(String path) {
+        if (TextUtils.isEmpty(path)) {
+            return false;
+        }
+        for (String rootDir : ROOT_DIRECTORIES) {
+            if (rootDir.equals(path)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static String[] getRootPaths() {
+        return ROOT_PATHS.clone();
+    }
+
+    public static String[] getRootDirectories() {
+        return ROOT_DIRECTORIES.clone();
     }
 
     public static boolean isRootPackage(String packageName) {

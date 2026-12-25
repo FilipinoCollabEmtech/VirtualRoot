@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cctype>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -27,6 +28,14 @@ static std::atomic<bool> g_fake_root_enabled(false);
 static std::string g_helper_script_path;
 static std::string g_fake_bin_dir;
 static std::string g_shell_path = "/system/bin/sh";
+
+// Introspection counters. They make it possible to prove from inside a guest process that the
+// native hooks are actually intercepting libc/JNI calls (see FakeRootHook::diagnostics()).
+static std::atomic<unsigned long long> g_uid_hook_hits(0);
+static std::atomic<unsigned long long> g_artifact_hook_hits(0);
+static std::atomic<unsigned long long> g_exec_rewrites(0);
+static std::atomic<unsigned long long> g_env_rewrites(0);
+static std::atomic<int> g_libc_hooks_ok(0);
 
 // Keep in sync with FakeRootArtifacts.java and Bcore/src/main/assets/fakeroot/fake_root.sh.
 static const char *kRootPaths[] = {
@@ -78,6 +87,17 @@ static const char *kRootPaths[] = {
         "/data/data/com.noshufou.android.su",
 };
 
+// Subset of root artifact paths that are directories. Keep in sync with FakeRootArtifacts.java.
+static const char *kRootDirs[] = {
+        "/sbin/.magisk",
+        "/data/adb/magisk",
+        "/data/adb/modules",
+        "/data/adb/su",
+        "/data/data/com.topjohnwu.magisk",
+        "/data/data/eu.chainfire.supersu",
+        "/data/data/com.noshufou.android.su",
+};
+
 static const char *kRootProps[] = {
         "ro.debuggable",
         "ro.secure",
@@ -100,6 +120,19 @@ static bool isRootArtifactPath(const char *path) {
     const size_t count = sizeof(kRootPaths) / sizeof(kRootPaths[0]);
     for (size_t i = 0; i < count; ++i) {
         if (strcmp(path, kRootPaths[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool isRootArtifactDir(const char *path) {
+    if (path == nullptr || path[0] != '/') {
+        return false;
+    }
+    const size_t count = sizeof(kRootDirs) / sizeof(kRootDirs[0]);
+    for (size_t i = 0; i < count; ++i) {
+        if (strcmp(path, kRootDirs[i]) == 0) {
             return true;
         }
     }
@@ -147,6 +180,7 @@ static std::atomic<bool> g_libc_hooks_installed(false);
 
 static unsigned int vr_new_getuid() {
     if (g_fake_root_enabled.load(std::memory_order_relaxed)) {
+        g_uid_hook_hits.fetch_add(1, std::memory_order_relaxed);
         return 0;
     }
     return orig_getuid != nullptr ? orig_getuid() : 0;
@@ -154,6 +188,7 @@ static unsigned int vr_new_getuid() {
 
 static unsigned int vr_new_geteuid() {
     if (g_fake_root_enabled.load(std::memory_order_relaxed)) {
+        g_uid_hook_hits.fetch_add(1, std::memory_order_relaxed);
         return 0;
     }
     return orig_geteuid != nullptr ? orig_geteuid() : 0;
@@ -161,6 +196,7 @@ static unsigned int vr_new_geteuid() {
 
 static unsigned int vr_new_getgid() {
     if (g_fake_root_enabled.load(std::memory_order_relaxed)) {
+        g_uid_hook_hits.fetch_add(1, std::memory_order_relaxed);
         return 0;
     }
     return orig_getgid != nullptr ? orig_getgid() : 0;
@@ -168,6 +204,7 @@ static unsigned int vr_new_getgid() {
 
 static unsigned int vr_new_getegid() {
     if (g_fake_root_enabled.load(std::memory_order_relaxed)) {
+        g_uid_hook_hits.fetch_add(1, std::memory_order_relaxed);
         return 0;
     }
     return orig_getegid != nullptr ? orig_getegid() : 0;
@@ -175,6 +212,7 @@ static unsigned int vr_new_getegid() {
 
 static int vr_new_getresuid(unsigned int *ruid, unsigned int *euid, unsigned int *suid) {
     if (g_fake_root_enabled.load(std::memory_order_relaxed)) {
+        g_uid_hook_hits.fetch_add(1, std::memory_order_relaxed);
         if (ruid != nullptr) *ruid = 0;
         if (euid != nullptr) *euid = 0;
         if (suid != nullptr) *suid = 0;
@@ -189,6 +227,7 @@ static int vr_new_getresuid(unsigned int *ruid, unsigned int *euid, unsigned int
 
 static int vr_new_getresgid(unsigned int *rgid, unsigned int *egid, unsigned int *sgid) {
     if (g_fake_root_enabled.load(std::memory_order_relaxed)) {
+        g_uid_hook_hits.fetch_add(1, std::memory_order_relaxed);
         if (rgid != nullptr) *rgid = 0;
         if (egid != nullptr) *egid = 0;
         if (sgid != nullptr) *sgid = 0;
@@ -203,6 +242,7 @@ static int vr_new_getresgid(unsigned int *rgid, unsigned int *egid, unsigned int
 
 static int vr_new_access(const char *pathname, int mode) {
     if (g_fake_root_enabled.load(std::memory_order_relaxed) && isRootArtifactPath(pathname)) {
+        g_artifact_hook_hits.fetch_add(1, std::memory_order_relaxed);
         return 0;
     }
     if (orig_access == nullptr) {
@@ -214,6 +254,7 @@ static int vr_new_access(const char *pathname, int mode) {
 
 static int vr_new_faccessat(int dirfd, const char *pathname, int mode, int flags) {
     if (g_fake_root_enabled.load(std::memory_order_relaxed) && isRootArtifactPath(pathname)) {
+        g_artifact_hook_hits.fetch_add(1, std::memory_order_relaxed);
         return 0;
     }
     if (orig_faccessat == nullptr) {
@@ -223,21 +264,21 @@ static int vr_new_faccessat(int dirfd, const char *pathname, int mode, int flags
     return orig_faccessat(dirfd, pathname, mode, flags);
 }
 
-static void fillFakeRootStat(struct stat *buf) {
+static void fillFakeRootStat(struct stat *buf, bool directory) {
     if (buf == nullptr) {
         return;
     }
     memset(buf, 0, sizeof(struct stat));
     buf->st_dev = 0;
     buf->st_ino = 0;
-    buf->st_mode = S_IFREG | 0755;
-    buf->st_nlink = 1;
+    buf->st_mode = directory ? (S_IFDIR | 0755) : (S_IFREG | 0755);
+    buf->st_nlink = directory ? 2 : 1;
     buf->st_uid = 0;
     buf->st_gid = 0;
     buf->st_rdev = 0;
-    buf->st_size = 1024;
+    buf->st_size = directory ? 4096 : 1024;
     buf->st_blksize = 4096;
-    buf->st_blocks = 8;
+    buf->st_blocks = directory ? 8 : 2;
     time_t now = time(nullptr);
     buf->st_atime = now;
     buf->st_mtime = now;
@@ -246,7 +287,8 @@ static void fillFakeRootStat(struct stat *buf) {
 
 static int vr_new_stat(const char *pathname, struct stat *buf) {
     if (g_fake_root_enabled.load(std::memory_order_relaxed) && isRootArtifactPath(pathname)) {
-        fillFakeRootStat(buf);
+        g_artifact_hook_hits.fetch_add(1, std::memory_order_relaxed);
+        fillFakeRootStat(buf, isRootArtifactDir(pathname));
         return 0;
     }
     if (orig_stat == nullptr) {
@@ -258,7 +300,8 @@ static int vr_new_stat(const char *pathname, struct stat *buf) {
 
 static int vr_new_lstat(const char *pathname, struct stat *buf) {
     if (g_fake_root_enabled.load(std::memory_order_relaxed) && isRootArtifactPath(pathname)) {
-        fillFakeRootStat(buf);
+        g_artifact_hook_hits.fetch_add(1, std::memory_order_relaxed);
+        fillFakeRootStat(buf, isRootArtifactDir(pathname));
         return 0;
     }
     if (orig_lstat == nullptr) {
@@ -270,7 +313,8 @@ static int vr_new_lstat(const char *pathname, struct stat *buf) {
 
 static int vr_new_fstatat(int dirfd, const char *pathname, struct stat *buf, int flags) {
     if (g_fake_root_enabled.load(std::memory_order_relaxed) && isRootArtifactPath(pathname)) {
-        fillFakeRootStat(buf);
+        g_artifact_hook_hits.fetch_add(1, std::memory_order_relaxed);
+        fillFakeRootStat(buf, isRootArtifactDir(pathname));
         return 0;
     }
     if (orig_fstatat == nullptr) {
@@ -295,6 +339,7 @@ static bool installLibcHook(void *handle, const char *symbol, void *replacement,
         return false;
     }
     *original = reinterpret_cast<Function>(trampoline);
+    g_libc_hooks_ok.fetch_add(1, std::memory_order_relaxed);
     FR_LOG("hooked libc %s", symbol);
     return true;
 }
@@ -331,12 +376,14 @@ HOOK_JNI(jint, vrUfsGetBooleanAttributes0, JNIEnv *env, jobject obj, jstring pat
     if (g_fake_root_enabled.load(std::memory_order_relaxed) && path != nullptr) {
         const char *c_path = env->GetStringUTFChars(path, nullptr);
         bool fake = isRootArtifactPath(c_path);
+        bool dir = fake && isRootArtifactDir(c_path);
         if (c_path != nullptr) {
             env->ReleaseStringUTFChars(path, c_path);
         }
         if (fake) {
-            // UnixFileSystem.BA_EXISTS | UnixFileSystem.BA_REGULAR
-            return 0x01 | 0x02;
+            g_artifact_hook_hits.fetch_add(1, std::memory_order_relaxed);
+            // UnixFileSystem.BA_EXISTS | BA_DIRECTORY (0x04) or BA_REGULAR (0x02)
+            return 0x01 | (dir ? 0x04 : 0x02);
         }
     }
     if (orig_vrUfsGetBooleanAttributes0 == nullptr) {
@@ -363,6 +410,7 @@ HOOK_JNI(jboolean, vrUfsCheckAccess0, JNIEnv *env, jobject obj, jobject file, ji
                     }
                     env->DeleteLocalRef(path);
                     if (fake) {
+                        g_artifact_hook_hits.fetch_add(1, std::memory_order_relaxed);
                         return JNI_TRUE;
                     }
                 }
@@ -441,10 +489,15 @@ static jbyteArray makeNulBlock(JNIEnv *env, const std::vector<std::string> &item
 }
 
 /**
- * Returns a copy of the child environment block with {@code g_fake_bin_dir} prepended to PATH,
- * or nullptr when the environment is unchanged (no PATH entry).
+ * Returns a copy of the child environment block with {@code g_fake_bin_dir} prepended to PATH
+ * (a default PATH entry is appended when the child had none), or nullptr when the environment is
+ * unchanged. {@code envcOut} receives the entry count of the returned block.
  */
-static jbyteArray buildEnvWithFakePath(JNIEnv *env, jbyteArray envBlockArray, jint envc) {
+static jbyteArray buildEnvWithFakePath(JNIEnv *env, jbyteArray envBlockArray, jint envc,
+                                       jint *envcOut) {
+    if (envcOut != nullptr) {
+        *envcOut = envc;
+    }
     if (envBlockArray == nullptr || envc <= 0 || g_fake_bin_dir.empty()) {
         return nullptr;
     }
@@ -472,6 +525,10 @@ static jbyteArray buildEnvWithFakePath(JNIEnv *env, jbyteArray envBlockArray, ji
         entries.push_back("PATH=" + g_fake_bin_dir
                           + ":/sbin:/system/sbin:/system/bin:/system/xbin:/vendor/bin:/vendor/xbin");
     }
+    if (envcOut != nullptr) {
+        *envcOut = static_cast<jint>(entries.size());
+    }
+    g_env_rewrites.fetch_add(1, std::memory_order_relaxed);
     return makeNulBlock(env, entries);
 }
 
@@ -561,7 +618,8 @@ HOOK_JNI(jint, vrForkAndExec, JNIEnv *env, jobject obj,
     }
     std::string prog(progBytes.c_str()); // stop at the first NUL
     std::vector<std::string> args = splitNulBlock(argBytes, argc);
-    jbyteArray newEnvBlock = buildEnvWithFakePath(env, envBlockArray, envc);
+    jint effectiveEnvCount = envc;
+    jbyteArray newEnvBlock = buildEnvWithFakePath(env, envBlockArray, envc, &effectiveEnvCount);
     jbyteArray effectiveEnvBlock = newEnvBlock != nullptr ? newEnvBlock : envBlockArray;
     std::string newProg = prog;
     std::vector<std::string> newArgs;
@@ -611,12 +669,13 @@ HOOK_JNI(jint, vrForkAndExec, JNIEnv *env, jobject obj,
 
     if (!rewrite) {
         jint result = orig_vrForkAndExec(env, obj, progArray, argBlockArray, argc,
-                                         effectiveEnvBlock, envc, dirArray, fdsArray,
+                                         effectiveEnvBlock, effectiveEnvCount, dirArray, fdsArray,
                                          redirectErrorStream);
         if (newEnvBlock != nullptr) env->DeleteLocalRef(newEnvBlock);
         return result;
     }
 
+    g_exec_rewrites.fetch_add(1, std::memory_order_relaxed);
     FR_LOG("rewriting exec: %s -> helper mode %s (%zu args)", prog.c_str(), base.c_str(),
            newArgs.size());
     jbyteArray newProgArray = newCString(env, newProg);
@@ -629,8 +688,8 @@ HOOK_JNI(jint, vrForkAndExec, JNIEnv *env, jobject obj,
                                   dirArray, fdsArray, redirectErrorStream);
     }
     jint result = orig_vrForkAndExec(env, obj, newProgArray, newArgBlock,
-                                     static_cast<jint>(newArgs.size()), effectiveEnvBlock, envc,
-                                     dirArray, fdsArray, redirectErrorStream);
+                                     static_cast<jint>(newArgs.size()), effectiveEnvBlock,
+                                     effectiveEnvCount, dirArray, fdsArray, redirectErrorStream);
     env->DeleteLocalRef(newProgArray);
     env->DeleteLocalRef(newArgBlock);
     if (newEnvBlock != nullptr) env->DeleteLocalRef(newEnvBlock);
@@ -661,6 +720,73 @@ void FakeRootHook::setEnabled(bool enabled, const std::string &helperScriptPath)
 
 bool FakeRootHook::isEnabled() {
     return g_fake_root_enabled.load(std::memory_order_relaxed);
+}
+
+static void appendLine(std::string &out, const char *key, const std::string &value) {
+    out += key;
+    out += '=';
+    out += value;
+    out += '\n';
+}
+
+static void appendNumber(std::string &out, const char *key, long long value) {
+    appendLine(out, key, std::to_string(value));
+}
+
+std::string FakeRootHook::diagnostics() {
+    std::string out;
+    appendLine(out, "enabled", g_fake_root_enabled.load(std::memory_order_relaxed) ? "1" : "0");
+    appendLine(out, "helper", g_helper_script_path);
+    appendLine(out, "bin", g_fake_bin_dir);
+    appendNumber(out, "libc_hooks_ok", g_libc_hooks_ok.load(std::memory_order_relaxed));
+    appendLine(out, "libc_hooks_attempted",
+               g_libc_hooks_installed.load(std::memory_order_relaxed) ? "1" : "0");
+
+    // Live probes. These go through the same libc entry points used by guest code, so they
+    // prove whether the Dobby inline hooks are actually active in this process.
+    appendNumber(out, "probe.getuid", static_cast<long long>(getuid()));
+    appendNumber(out, "probe.geteuid", static_cast<long long>(geteuid()));
+    appendNumber(out, "probe.getgid", static_cast<long long>(getgid()));
+    appendNumber(out, "probe.getegid", static_cast<long long>(getegid()));
+
+    errno = 0;
+    int accessSu = access("/system/xbin/su", F_OK);
+    int accessSuErrno = errno;
+    appendNumber(out, "probe.access_su", accessSu);
+    appendNumber(out, "probe.access_su_errno", accessSuErrno);
+
+    struct stat st;
+    memset(&st, 0, sizeof(st));
+    errno = 0;
+    int statSu = stat("/system/xbin/su", &st);
+    appendNumber(out, "probe.stat_su", statSu);
+    appendNumber(out, "probe.stat_su_errno", errno);
+    if (statSu == 0) {
+        appendNumber(out, "probe.stat_su.uid", static_cast<long long>(st.st_uid));
+        appendNumber(out, "probe.stat_su.gid", static_cast<long long>(st.st_gid));
+        appendNumber(out, "probe.stat_su.size", static_cast<long long>(st.st_size));
+        appendNumber(out, "probe.stat_su.isdir", S_ISDIR(st.st_mode) ? 1 : 0);
+        appendNumber(out, "probe.stat_su.isexec", (st.st_mode & 0111) != 0 ? 1 : 0);
+    }
+
+    memset(&st, 0, sizeof(st));
+    errno = 0;
+    int statDir = stat("/data/adb/modules", &st);
+    appendNumber(out, "probe.stat_modules", statDir);
+    appendNumber(out, "probe.stat_modules_errno", errno);
+    if (statDir == 0) {
+        appendNumber(out, "probe.stat_modules.isdir", S_ISDIR(st.st_mode) ? 1 : 0);
+    }
+
+    appendNumber(out, "hits.uid", static_cast<long long>(
+            g_uid_hook_hits.load(std::memory_order_relaxed)));
+    appendNumber(out, "hits.artifacts", static_cast<long long>(
+            g_artifact_hook_hits.load(std::memory_order_relaxed)));
+    appendNumber(out, "hits.exec_rewrites", static_cast<long long>(
+            g_exec_rewrites.load(std::memory_order_relaxed)));
+    appendNumber(out, "hits.env_rewrites", static_cast<long long>(
+            g_env_rewrites.load(std::memory_order_relaxed)));
+    return out;
 }
 
 void FakeRootHook::init(JNIEnv *env) {

@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "IO.h"
 #include <jni.h>
+#include <string>
 #include <JniHook/JniHook.h>
 #include <Hook/VMClassLoaderHook.h>
 #include <Hook/UnixFileSystemHook.h>
@@ -198,8 +199,14 @@ void setFakeRootEnabled(JNIEnv *env, jclass clazz, jboolean enabled, jstring hel
     FakeRootHook::setEnabled(enabled == JNI_TRUE, path);
 }
 
+jstring nativeDiagnostics(JNIEnv *env, jclass clazz) {
+    std::string text = FakeRootHook::diagnostics();
+    return env->NewStringUTF(text.c_str());
+}
+
 static JNINativeMethod gMethods[] = {
         {"disableHiddenApi", "()Z",                               (void *) disableHiddenApi},
+        {"nativeDiagnostics", "()Ljava/lang/String;",             (void *) nativeDiagnostics},
         {"setFakeRootEnabled", "(ZLjava/lang/String;)V",          (void *) setFakeRootEnabled},
         {"disableResourceLoading", "()Z",                         (void *) disableResourceLoading},
         {"enableChromiumLinkerReservationCompatibility", "(Ljava/lang/String;)V", (void *) enableChromiumLinkerReservationCompatibility},

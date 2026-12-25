@@ -30,6 +30,7 @@ import com.onebitmonochrome.blacksbbox.util.inflate
 import com.onebitmonochrome.blacksbbox.util.toast
 import com.onebitmonochrome.blacksbbox.view.apps.AppsFragment
 import com.onebitmonochrome.blacksbbox.view.base.LoadingActivity
+import com.onebitmonochrome.blacksbbox.view.debug.DebugRootConsoleActivity
 import com.onebitmonochrome.blacksbbox.view.fake.FakeManagerActivity
 import com.onebitmonochrome.blacksbbox.view.gallery.BlackBoxGalleryActivity
 import com.onebitmonochrome.blacksbbox.view.list.ListActivity
@@ -865,6 +866,9 @@ class MainActivity : LoadingActivity() {
                 }
                 R.id.blackbox_gallery -> {
                     BlackBoxGalleryActivity.start(this, currentUser)
+                }
+                R.id.debug_console -> {
+                    DebugRootConsoleActivity.start(this, currentUser)
                 }
             }
 

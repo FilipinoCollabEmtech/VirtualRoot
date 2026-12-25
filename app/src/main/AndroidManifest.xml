@@ -46,6 +46,7 @@
         <activity android:name=".view.setting.SettingActivity" />
         <activity android:name=".view.gms.GmsManagerActivity" />
         <activity android:name=".view.spoof.DeviceSpoofingActivity" />
+        <activity android:name=".view.debug.DebugRootConsoleActivity" />
         <activity
             android:name=".view.gallery.BlackBoxGalleryPreviewActivity"
             android:exported="false" />

@@ -23,6 +23,7 @@ public final class FakeRootManager {
 
     private static volatile boolean sProcessApplied = false;
     private static volatile boolean sProcessEnabled = false;
+    private static volatile long sAppliedAtMillis = 0L;
 
     private FakeRootManager() {
     }
@@ -60,6 +61,10 @@ public final class FakeRootManager {
         return sProcessApplied;
     }
 
+    public static long getAppliedAtMillis() {
+        return sAppliedAtMillis;
+    }
+
     /**
      * Applies the persisted fake-root configuration to the current (guest) process. Called from
      * {@code BActivityThread.handleBindApplication} before the guest Application is created.
@@ -68,6 +73,7 @@ public final class FakeRootManager {
         boolean enabled = isEnabledForUser(userId);
         sProcessEnabled = enabled;
         sProcessApplied = true;
+        sAppliedAtMillis = System.currentTimeMillis();
 
         String helperScriptPath = null;
         try {
@@ -79,6 +85,11 @@ public final class FakeRootManager {
             NativeCore.setFakeRootEnabled(enabled, helperScriptPath);
         } catch (Throwable t) {
             Slog.w(TAG, "Failed to apply fake root for user " + userId, t);
+        }
+        try {
+            top.niunaijun.blackbox.fake.debug.VirtualRootDebugAgent.startIfNeeded();
+        } catch (Throwable t) {
+            Slog.w(TAG, "Unable to start debug agent", t);
         }
         Slog.d(TAG, "Fake root " + (enabled ? "enabled" : "disabled") + " for user " + userId);
     }

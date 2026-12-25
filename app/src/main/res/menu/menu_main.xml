@@ -22,4 +22,9 @@
         android:id="@+id/blackbox_gallery"
         android:title="@string/blackbox_gallery_menu"
         app:showAsAction="never" />
+
+    <item
+        android:id="@+id/debug_console"
+        android:title="@string/debug_console_menu"
+        app:showAsAction="never" />
 </menu>

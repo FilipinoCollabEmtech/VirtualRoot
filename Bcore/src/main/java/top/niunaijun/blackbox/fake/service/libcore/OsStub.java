@@ -80,12 +80,14 @@ public class OsStub extends ClassInvocationStub {
         }
     }
 
-    private static StructStat createFakeRootFileStat() {
+    private static StructStat createFakeRootFileStat(boolean directory) {
         long now = System.currentTimeMillis() / 1000L;
-        int mode = OsConstants.S_IFREG | 0755;
+        int mode = (directory ? OsConstants.S_IFDIR : OsConstants.S_IFREG) | 0755;
+        long nlink = directory ? 2L : 1L;
+        long size = directory ? 4096L : 1024L;
         // st_dev, st_ino, st_mode, st_nlink, st_uid, st_gid, st_rdev, st_size,
         // st_atime, st_mtime, st_ctime, st_blksize, st_blocks
-        return new StructStat(0L, 0L, mode, 1L, 0, 0, 0L, 1024L, now, now, now, 4096L, 8L);
+        return new StructStat(0L, 0L, mode, nlink, 0, 0, 0L, size, now, now, now, 4096L, 8L);
     }
 
     @ProxyMethod("getuid")
@@ -154,7 +156,7 @@ public class OsStub extends ClassInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String path = stringArg(args, 0);
             if (FakeRootManager.isEnabled() && FakeRootArtifacts.isRootArtifactPath(path)) {
-                return createFakeRootFileStat();
+                return createFakeRootFileStat(FakeRootArtifacts.isRootArtifactDirectory(path));
             }
             Object invoke = null;
             try {
@@ -174,7 +176,7 @@ public class OsStub extends ClassInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String path = stringArg(args, 0);
             if (FakeRootManager.isEnabled() && FakeRootArtifacts.isRootArtifactPath(path)) {
-                return createFakeRootFileStat();
+                return createFakeRootFileStat(FakeRootArtifacts.isRootArtifactDirectory(path));
             }
             Object invoke = invokeUnwrapped(who, method, args);
             if (FakeRootManager.isEnabled()) {

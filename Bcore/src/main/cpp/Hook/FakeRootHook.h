@@ -16,6 +16,13 @@ public:
     static void init(JNIEnv *env);
     static void setEnabled(bool enabled, const std::string &helperScriptPath);
     static bool isEnabled();
+
+    /**
+     * Returns newline separated native diagnostics: configuration, live libc probe results
+     * (getuid/access/stat through the hooks) and hook hit counters. Used by the in-process
+     * introspection API (VirtualRootDebug) and the host Debug Root Console.
+     */
+    static std::string diagnostics();
 };
 
 #endif

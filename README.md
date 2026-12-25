@@ -133,6 +133,84 @@ Replace `0` with the Android user ID of the work profile when installing there.
 The build includes `arm64-v8a` and `armeabi-v7a`; x86/x86_64 are not currently supported.
 
 
+## VirtualRoot (this fork)
+
+This fork is published as **VirtualRoot**. It keeps the BlackBox virtualization engine and adds a
+fake-root layer plus in-process introspection so the behaviour can be verified on a stock,
+unrooted device (primary target: Android 8.1 / API 27, arm64-v8a).
+
+### CI-only builds and stable signing
+
+Every build is produced by GitHub Actions (`.github/workflows/android.yml`) on push to `main`:
+
+- `versionCode = 1000 + run_number`, `versionName = 5.0.<run_number>` (auto-incrementing)
+- release APK is signed with one persistent keystore (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`,
+  `KEY_ALIAS`, `KEY_PASSWORD` repository secrets), so every build installs as an in-place update
+- artifacts are uploaded per run and the rolling `latest` release asset is updated at
+  `https://github.com/FilipinoCollabEmtech/VirtualRoot/releases/download/latest/VirtualRoot.apk`
+
+### Fake root
+
+Fake root is a per-profile toggle (Settings -> Fake Root, or the Debug Root Console), enabled by
+default and latched per guest process when the guest Application is bound. Changing the toggle
+affects guest apps after they are restarted. When enabled, guest processes observe:
+
+- **Identity**: `Binder.getCallingUid()` returns `0` for calls originating from the guest's own
+  uid; libc `getuid/geteuid/getgid/getegid/getresuid/getresgid` return `0`, which also covers
+  `android.system.Os` and (on Android 8.1) `Process.myUid()`.
+- **Fake `su` and shell tools**: `Runtime.exec` / `ProcessBuilder` calls are intercepted at
+  `java.lang.UNIXProcess.forkAndExec` and rewritten to `/system/bin/sh <host files>/fakeroot/fake_root.sh`
+  for `su`, `which su`, `command -v su`, `id`, `whoami`, `getprop ro.*/service.*`, `magisk`,
+  `magiskhide`, and `sh -c` root commands. A generated `fakeroot/bin` directory with wrappers
+  (`id`, `whoami`, `su`, `which`, `getprop`, `magisk`, `magiskhide`) is prepended to the child
+  `PATH`, so compound `sh -c "id; whoami"` commands work as well.
+- **Root artifacts**: `access/faccessat/stat/lstat/fstatat` in libc, `UnixFileSystem.getBooleanAttributes0` /
+  `checkAccess0` in Java, and `Os.access`/`Os.stat`/`Os.lstat` hooks make common `su`/Magisk paths
+  and directories appear present (owned by `0:0`, executable / `S_IFDIR` for directories).
+- **Properties and Build fields**: `ro.debuggable=1`, `ro.secure=0`, `ro.build.tags=test-keys`,
+  `ro.build.type=userdebug` and related root properties via native `__system_property_get` and
+  `SystemProperties`; `Build.TAGS` = `test-keys`, `Build.TYPE` = `userdebug`.
+- **Packages and permissions**: root manager packages (Magisk, SuperSU, KingRoot, ...) are
+  synthesized by the PackageManager proxy, and permission checks return `GRANTED`.
+
+Limitations: the exec hook targets `java.lang.UNIXProcess.forkAndExec` (the process implementation
+used on Android 8.1 / API 27). Android 10+ moved process spawning to `ProcessImpl`; identity,
+artifact and property spoofing still apply there, but fake `su` exec rewriting is not wired up for
+Q+ yet.
+
+### Debug Root Console
+
+Main screen -> overflow menu -> **Debug Root Console**:
+
+- toggle fake root for the current profile (same setting as Settings)
+- list running guest processes (`<hostPackage>:p<N>`) and installed helper/wrapper files
+- **Run In-Process Diagnostics** sends a request through a file mailbox
+  (`<host files>/vr-debug/requests`) to the agent inside every running guest process and shows the
+  aggregated self-test report (identity, native libc probes + hook counters, fake `su` outputs, root
+  artifacts, properties, synthetic packages, permission checks, helper files)
+- **Copy Report** copies the full report to the clipboard
+
+The mailbox is used because guest processes are same-UID siblings of the host process rather than
+its children. The guest agent watches the mailbox with a `FileObserver` and a 2-second poll
+fallback, answers on a worker thread, and writes responses atomically.
+
+### In-process introspection API
+
+Guest code (or tests running inside a guest process) can call
+`top.niunaijun.blackbox.fake.debug.VirtualRootDebug` directly:
+
+```java
+boolean enabled = VirtualRootDebug.isFakeRootEnabled();
+Map<String, String> snap = VirtualRootDebug.snapshot();
+String report = VirtualRootDebug.selfTestReport();   // PASS/FAIL lines + summary
+String json = VirtualRootDebug.selfTestJson().toString();
+String nativeDiag = VirtualRootDebug.nativeDiagnostics(); // live libc probes + hook hit counters
+```
+
+`selfTest()` conditions its expectations on the profile's fake-root state: enabled expects uid `0`,
+fake `su`, visible root artifacts and `test-keys`; disabled expects ordinary unprivileged values.
+All methods are safe to call from any thread and never throw.
+
 ## Credits
 
 - Black00Z - Blacks BlackBox
