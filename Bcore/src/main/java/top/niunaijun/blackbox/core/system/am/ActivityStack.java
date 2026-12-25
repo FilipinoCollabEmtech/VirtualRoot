@@ -40,7 +40,6 @@ import top.niunaijun.blackbox.proxy.ProxyActivity;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 import top.niunaijun.blackbox.proxy.record.ProxyActivityRecord;
 import top.niunaijun.blackbox.utils.ComponentUtils;
-import top.niunaijun.blackbox.utils.IntentSanitizer;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.ActivityManagerCompat;
 
@@ -400,7 +399,10 @@ public class ActivityStack {
                 typedArray.recycle();
             }
         }
-        IntentSanitizer.sanitizeClassExtrasForIpc(intent);
+        // Do not touch target extras here: this process (:black) cannot load guest classes, so
+        // unparcelling guest extras would throw ClassNotFoundException and abort the launch.
+        // Guest intents are sanitized in the guest process before IPC and restored when the
+        // proxy launch reaches the target guest process.
         ProxyActivityRecord.saveStub(shadow, intent, target.mActivityInfo, target.mActivityRecord, target.mUserId);
         return shadow;
     }

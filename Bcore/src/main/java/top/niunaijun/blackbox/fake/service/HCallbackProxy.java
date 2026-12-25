@@ -33,6 +33,7 @@ import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.fake.hook.IInjectHook;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 import top.niunaijun.blackbox.proxy.record.ProxyActivityRecord;
+import top.niunaijun.blackbox.utils.IntentSanitizer;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 
@@ -171,6 +172,22 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
 
             int taskId = BRIActivityManager.get(BRActivityManagerNative.get().getDefault()).getTaskForActivity(token, false);
             BlackBoxCore.getBActivityManager().onActivityCreated(taskId, token, stubRecord.mActivityRecord);
+
+            // Restore guest-class markers produced by IntentSanitizer before the target activity
+            // sees its intent. Use the guest application class loader so any lazily parcelled
+            // guest extras are unparcelled here rather than with the host loader.
+            Intent targetIntent = stubRecord.mTarget;
+            ClassLoader guestClassLoader = null;
+            try {
+                if (BActivityThread.getApplication() != null) {
+                    guestClassLoader = BActivityThread.getApplication().getClassLoader();
+                }
+            } catch (Throwable ignored) {
+            }
+            if (targetIntent != null && guestClassLoader != null) {
+                targetIntent.setExtrasClassLoader(guestClassLoader);
+                IntentSanitizer.restoreSanitizedClassExtras(targetIntent, guestClassLoader);
+            }
 
             if(BuildCompat.isTiramisu()){
                 LaunchActivityItemContext launchActivityItemContext = BRLaunchActivityItem.get(r);

@@ -13,10 +13,24 @@ public final class IntentSanitizer {
     }
 
     public static void sanitizeClassExtrasForIpc(Intent intent) {
+        sanitizeClassExtrasForIpc(intent, null);
+    }
+
+    /**
+     * Replaces {@link Class} extras with String markers that can be safely parcelled through
+     * processes that do not have the guest class loader (the {@code :black} daemon, the system
+     * server and the host process).
+     *
+     * <p>This must run in the guest process that created the intent, before it is sent over
+     * Binder. If it runs in another process, accessing the extras of an intent that carries
+     * guest-class extras (Serializable/Parcelable/Class) fails during unparcelling with
+     * {@code ClassNotFoundException}.</p>
+     */
+    public static void sanitizeClassExtrasForIpc(Intent intent, ClassLoader classLoader) {
         if (intent == null) {
             return;
         }
-        sanitizeIntent(intent);
+        sanitizeIntent(intent, classLoader);
     }
 
     public static void restoreSanitizedClassExtras(Intent intent, ClassLoader classLoader) {
@@ -26,17 +40,23 @@ public final class IntentSanitizer {
         restoreIntent(intent, classLoader != null ? classLoader : IntentSanitizer.class.getClassLoader());
     }
 
-    private static void sanitizeIntent(Intent intent) {
-        sanitizeBundle(intent.getExtras());
+    private static void sanitizeIntent(Intent intent, ClassLoader classLoader) {
+        if (classLoader != null) {
+            intent.setExtrasClassLoader(classLoader);
+        }
+        sanitizeBundle(intent.getExtras(), classLoader);
         Intent selector = intent.getSelector();
         if (selector != null) {
-            sanitizeIntent(selector);
+            sanitizeIntent(selector, classLoader);
         }
     }
 
-    private static void sanitizeBundle(Bundle bundle) {
+    private static void sanitizeBundle(Bundle bundle, ClassLoader classLoader) {
         if (bundle == null) {
             return;
+        }
+        if (classLoader != null) {
+            bundle.setClassLoader(classLoader);
         }
         for (String key : new ArrayList<>(bundle.keySet())) {
             Object value;
@@ -57,21 +77,21 @@ public final class IntentSanitizer {
             }
 
             if (value instanceof Intent) {
-                sanitizeIntent((Intent) value);
+                sanitizeIntent((Intent) value, classLoader);
             } else if (value instanceof Bundle) {
-                sanitizeBundle((Bundle) value);
+                sanitizeBundle((Bundle) value, classLoader);
             } else if (value instanceof ArrayList<?>) {
-                sanitizeList((ArrayList<?>) value);
+                sanitizeList((ArrayList<?>) value, classLoader);
             }
         }
     }
 
-    private static void sanitizeList(ArrayList<?> values) {
+    private static void sanitizeList(ArrayList<?> values, ClassLoader classLoader) {
         for (Object value : values) {
             if (value instanceof Intent) {
-                sanitizeIntent((Intent) value);
+                sanitizeIntent((Intent) value, classLoader);
             } else if (value instanceof Bundle) {
-                sanitizeBundle((Bundle) value);
+                sanitizeBundle((Bundle) value, classLoader);
             }
         }
     }

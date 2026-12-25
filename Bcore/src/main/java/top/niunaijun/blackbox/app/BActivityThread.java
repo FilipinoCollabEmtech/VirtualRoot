@@ -76,6 +76,7 @@ import top.niunaijun.blackbox.fake.delegate.ContentProviderDelegate;
 
 import top.niunaijun.blackbox.fake.hook.HookManager;
 import top.niunaijun.blackbox.fake.service.HCallbackProxy;
+import top.niunaijun.blackbox.utils.IntentSanitizer;
 import top.niunaijun.blackbox.utils.Reflector;
 import top.niunaijun.blackbox.utils.SafeContextWrapper;
 import top.niunaijun.blackbox.utils.GlobalContextWrapper;
@@ -1383,6 +1384,21 @@ public class BActivityThread extends IBActivityThread.Stub {
     @Override
     public void handleNewIntent(final IBinder token, final Intent intent) {
         mH.post(() -> {
+            // This intent comes from :black. Its extras are lazily parcelled, so unparcel them
+            // with the guest class loader and restore any markers produced by IntentSanitizer.
+            if (intent != null) {
+                ClassLoader guestClassLoader = null;
+                try {
+                    if (getApplication() != null) {
+                        guestClassLoader = getApplication().getClassLoader();
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (guestClassLoader != null) {
+                    intent.setExtrasClassLoader(guestClassLoader);
+                    IntentSanitizer.restoreSanitizedClassExtras(intent, guestClassLoader);
+                }
+            }
             Intent newIntent;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
                 newIntent = BRReferrerIntent.get()._new(intent, BlackBoxCore.getHostPkg());
