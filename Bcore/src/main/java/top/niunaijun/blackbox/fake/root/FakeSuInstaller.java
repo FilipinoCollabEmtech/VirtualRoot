@@ -176,7 +176,9 @@ public final class FakeSuInstaller {
 
     private static void writeAtomically(File script, byte[] data) throws Exception {
         File dir = script.getParentFile();
-        File tmp = new File(dir, script.getName() + ".tmp");
+        // Use a per-process temporary file so concurrent guest processes extracting the helper do
+        // not clobber each other's partial writes.
+        File tmp = new File(dir, script.getName() + "." + android.os.Process.myPid() + ".tmp");
         FileOutputStream fos = new FileOutputStream(tmp);
         try {
             fos.write(data);
@@ -184,9 +186,8 @@ public final class FakeSuInstaller {
         } finally {
             fos.close();
         }
-        if (script.exists() && !script.delete()) {
-            // Fall through: renameTo below may still fail, then write directly.
-        }
+        // rename(2) atomically replaces an existing destination on Android/Linux, so there is no
+        // window where the helper script is missing while another guest process executes it.
         if (!tmp.renameTo(script)) {
             FileOutputStream direct = new FileOutputStream(script);
             try {

@@ -1,7 +1,6 @@
 package top.niunaijun.blackbox.core.system.os;
 
 import android.net.Uri;
-import android.os.Process;
 import android.os.RemoteException;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
@@ -36,7 +35,11 @@ public class BStorageManagerService extends IBStorageManagerService.Stub impleme
         StorageVolume[] storageVolumes = null;
         try {
             if (BRStorageManager.get().getVolumeList(0, 0) != null) {
-                storageVolumes = BRStorageManager.get().getVolumeList(BUserHandle.getUserId(Process.myUid()), 0);
+                int hostUserId = BlackBoxCore.getHostUserId();
+                if (hostUserId <= 0) {
+                    hostUserId = BUserHandle.getUserId(BlackBoxCore.getHostUid());
+                }
+                storageVolumes = BRStorageManager.get().getVolumeList(hostUserId, 0);
             }
         } catch (Throwable ignored) {
         }

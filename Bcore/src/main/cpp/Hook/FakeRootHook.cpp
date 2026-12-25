@@ -454,7 +454,7 @@ static jbyteArray buildEnvWithFakePath(JNIEnv *env, jbyteArray envBlockArray, ji
     }
     std::vector<std::string> entries;
     size_t start = 0;
-    bool changed = false;
+    bool hasPath = false;
     for (int i = 0; i < envc; ++i) {
         size_t end = block.find('\0', start);
         if (end == std::string::npos) {
@@ -463,13 +463,14 @@ static jbyteArray buildEnvWithFakePath(JNIEnv *env, jbyteArray envBlockArray, ji
         std::string entry = block.substr(start, end - start);
         if (entry.compare(0, 5, "PATH=") == 0) {
             entry = "PATH=" + g_fake_bin_dir + ":" + entry.substr(5);
-            changed = true;
+            hasPath = true;
         }
         entries.push_back(entry);
         start = end + 1;
     }
-    if (!changed) {
-        return nullptr;
+    if (!hasPath) {
+        entries.push_back("PATH=" + g_fake_bin_dir
+                          + ":/sbin:/system/sbin:/system/bin:/system/xbin:/vendor/bin:/vendor/xbin");
     }
     return makeNulBlock(env, entries);
 }
