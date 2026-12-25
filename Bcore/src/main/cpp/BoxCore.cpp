@@ -15,6 +15,8 @@
 #include <Hook/DexFileHook.h>
 #include <Hook/RuntimeHook.h>
 #include <sys/uio.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
 #include <unistd.h>
 #include <errno.h>
 #include <stdint.h>
@@ -188,6 +190,52 @@ void setDeviceSpoof(JNIEnv *env, jclass clazz,
     if (serial) env->ReleaseStringUTFChars(serial, c_serial);
 }
 
+#ifndef __NR_process_vm_readv
+#if defined(__aarch64__)
+#define __NR_process_vm_readv 270
+#elif defined(__arm__)
+#define __NR_process_vm_readv 376
+#elif defined(__x86_64__)
+#define __NR_process_vm_readv 310
+#elif defined(__i386__)
+#define __NR_process_vm_readv 347
+#endif
+#endif
+#ifndef __NR_process_vm_writev
+#if defined(__aarch64__)
+#define __NR_process_vm_writev 271
+#elif defined(__arm__)
+#define __NR_process_vm_writev 377
+#elif defined(__x86_64__)
+#define __NR_process_vm_writev 311
+#elif defined(__i386__)
+#define __NR_process_vm_writev 348
+#endif
+#endif
+
+// process_vm_readv/writev are only exposed in bionic headers from API 23, while this module
+// builds against API 21. Issue the raw syscall instead; if the kernel or seccomp blocks it the
+// call fails with an errno and the Java layer falls back to /proc/self/mem.
+static ssize_t vrProcessVmReadv(pid_t pid, const struct iovec *local, unsigned long liovcnt,
+                                const struct iovec *remote, unsigned long riovcnt) {
+#ifdef __NR_process_vm_readv
+    return (ssize_t) syscall(__NR_process_vm_readv, pid, local, liovcnt, remote, riovcnt, 0UL);
+#else
+    errno = ENOSYS;
+    return -1;
+#endif
+}
+
+static ssize_t vrProcessVmWritev(pid_t pid, const struct iovec *local, unsigned long liovcnt,
+                                 const struct iovec *remote, unsigned long riovcnt) {
+#ifdef __NR_process_vm_writev
+    return (ssize_t) syscall(__NR_process_vm_writev, pid, local, liovcnt, remote, riovcnt, 0UL);
+#else
+    errno = ENOSYS;
+    return -1;
+#endif
+}
+
 /**
  * In-process memory access for the VirtualRoot memory API. Uses process_vm_readv /
  * process_vm_writev against getpid() so guest processes can inspect their own address space
@@ -208,7 +256,7 @@ jint readMemory(JNIEnv *env, jclass clazz, jlong addr, jbyteArray buffer, jint o
     }
     struct iovec local = { (void *) ((char *) ptr + offset), (size_t) length };
     struct iovec remote = { (void *) (uintptr_t) addr, (size_t) length };
-    ssize_t n = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
+    ssize_t n = vrProcessVmReadv(getpid(), &local, 1, &remote, 1);
     env->ReleasePrimitiveArrayCritical(buffer, ptr, 0);
     if (n < 0) {
         return -1;
@@ -230,8 +278,8 @@ jint writeMemory(JNIEnv *env, jclass clazz, jlong addr, jbyteArray data, jint of
     }
     struct iovec local = { (void *) ((char *) ptr + offset), (size_t) length };
     struct iovec remote = { (void *) (uintptr_t) addr, (size_t) length };
-    ssize_t n = process_vm_writev(getpid(), &local, 1, &remote, 1, 0);
-    env->ReleasePrimitiveArrayCritical(data, ptr, JNI_ABORT);
+    ssize_t n = vrProcessVmWritev(getpid(), &local, 1, &remote, 1);
+    env->ReleasePrimitiveArrayCritical(data, ptr, 0);
     if (n < 0) {
         return -1;
     }
