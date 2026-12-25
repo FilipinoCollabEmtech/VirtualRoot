@@ -89,7 +89,7 @@ public final class VirtualRootDebugAgent {
                     FileObserver.CREATE | FileObserver.MOVED_TO | FileObserver.CLOSE_WRITE) {
                 @Override
                 public void onEvent(int event, String path) {
-                    if (event == FileObserver.OVERFLOW || path == null
+                    if (path == null
                             || path.endsWith(VirtualRootDebugMailbox.REQUEST_SUFFIX)) {
                         try {
                             scan(watchDir);
