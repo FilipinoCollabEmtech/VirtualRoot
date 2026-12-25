@@ -9,8 +9,24 @@ import top.niunaijun.blackbox.utils.BzFileUtils;
 
 
 public class BEnvironment {
-    private static final File sVirtualRoot = new File(BlackBoxCore.getContext().getCacheDir().getParent(), "blackbox");
-    private static final File sExternalVirtualRoot = BlackBoxCore.getContext().getExternalFilesDir("blackbox");
+    // Canonicalize the roots once: on older Android releases (e.g. 8.1) the host data dir is
+    // exposed as /data/user/0, which is a symlink to /data/data. Security checks in the package
+    // manager reject paths where File.getCanonicalFile() differs from the absolute path.
+    private static final File sVirtualRoot = canonicalFile(
+            new File(BlackBoxCore.getContext().getCacheDir().getParent(), "blackbox"));
+    private static final File sExternalVirtualRoot = canonicalFile(
+            BlackBoxCore.getContext().getExternalFilesDir("blackbox"));
+
+    private static File canonicalFile(File file) {
+        if (file == null) {
+            return null;
+        }
+        try {
+            return file.getCanonicalFile();
+        } catch (Throwable ignored) {
+            return file.getAbsoluteFile();
+        }
+    }
 
     public static File JUNIT_JAR = new File(getCacheDir(), "junit.apk");
     public static File EMPTY_JAR = new File(getCacheDir(), "empty.apk");
