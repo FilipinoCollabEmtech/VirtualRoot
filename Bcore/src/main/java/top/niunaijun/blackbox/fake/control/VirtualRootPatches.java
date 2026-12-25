@@ -525,7 +525,7 @@ public final class VirtualRootPatches {
             put(out, "revertible", revertible);
             return out;
         }
-        JSONObject writeParams = new JSONObject(fs.toString());
+        JSONObject writeParams = copyParams(fs);
         put(writeParams, "data", Base64.encodeToString(data, Base64.NO_WRAP));
         put(writeParams, "truncate", true);
         put(writeParams, "createParents", true);
@@ -587,7 +587,7 @@ public final class VirtualRootPatches {
             put(out, "revertible", revertible);
             return out;
         }
-        JSONObject delParams = new JSONObject(fs.toString());
+        JSONObject delParams = copyParams(fs);
         put(delParams, "recursive", recursive);
         ControlApi.dispatch("fs.delete", delParams);
         JSONObject out = new JSONObject();
@@ -741,7 +741,7 @@ public final class VirtualRootPatches {
         }
         if ("fsWrite".equals(type)) {
             if (!originalBase64.isEmpty()) {
-                JSONObject writeParams = new JSONObject(target.toString());
+                JSONObject writeParams = copyParams(target);
                 put(writeParams, "data", originalBase64);
                 put(writeParams, "truncate", true);
                 put(writeParams, "createParents", true);
@@ -751,7 +751,7 @@ public final class VirtualRootPatches {
                 return;
             }
             if (!existed) {
-                JSONObject delParams = new JSONObject(target.toString());
+                JSONObject delParams = copyParams(target);
                 try {
                     ControlApi.dispatch("fs.delete", delParams);
                 } catch (ControlException e) {
@@ -769,7 +769,7 @@ public final class VirtualRootPatches {
         }
         // fsDelete
         if (!originalBase64.isEmpty()) {
-            JSONObject writeParams = new JSONObject(target.toString());
+            JSONObject writeParams = copyParams(target);
             put(writeParams, "data", originalBase64);
             put(writeParams, "truncate", true);
             put(writeParams, "createParents", true);
@@ -849,6 +849,14 @@ public final class VirtualRootPatches {
             put(p, "scope", op.optString("scope", "data"));
         }
         return p;
+    }
+
+    private static JSONObject copyParams(JSONObject src) {
+        try {
+            return new JSONObject(src.toString());
+        } catch (Throwable t) {
+            throw new ControlException(ControlException.INTERNAL_ERROR, "cannot copy params: " + t.getMessage());
+        }
     }
 
     private static byte[] fsWriteData(JSONObject op) throws ControlException {
