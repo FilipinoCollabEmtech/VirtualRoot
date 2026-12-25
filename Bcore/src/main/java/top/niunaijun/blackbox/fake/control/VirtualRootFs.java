@@ -652,9 +652,9 @@ public final class VirtualRootFs {
         if (toPath.startsWith("/")) {
             dstParams.remove("scope");
         } else if (params.has("toScope")) {
-            dstParams.put("scope", params.optString("toScope"));
+            put(dstParams, "scope", params.optString("toScope"));
         } else {
-            dstParams.put("scope", from.scope);
+            put(dstParams, "scope", from.scope);
         }
         Resolved to = resolve(dstParams);
         if (to.real.equals(to.root)) {
