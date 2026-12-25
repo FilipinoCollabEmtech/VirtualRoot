@@ -37,6 +37,7 @@ public class BEnvironment {
         BzFileUtils.mkdirs(getSystemDir());
         BzFileUtils.mkdirs(getCacheDir());
         BzFileUtils.mkdirs(getProcDir());
+        ensureExternalAlias();
     }
 
     public static File getVirtualRoot() {
@@ -45,6 +46,30 @@ public class BEnvironment {
 
     public static File getExternalVirtualRoot() {
         return sExternalVirtualRoot;
+    }
+
+    /**
+     * Convenience symlink {@code <virtualRoot>/external} pointing at the external virtual root
+     * ({@code <host external files>/blackbox}). Guest data can therefore always be found under a
+     * single directory. Best effort: if symlinks are unavailable callers should use
+     * {@link #getExternalVirtualRoot()}.
+     */
+    public static File getExternalAlias() {
+        return new File(sVirtualRoot, "external");
+    }
+
+    public static void ensureExternalAlias() {
+        try {
+            File alias = getExternalAlias();
+            if (sExternalVirtualRoot == null || alias.exists()) {
+                return;
+            }
+            //noinspection ResultOfMethodCallIgnored
+            alias.delete();
+            android.system.Os.symlink(sExternalVirtualRoot.getAbsolutePath(), alias.getAbsolutePath());
+        } catch (Throwable ignored) {
+            // Best effort only.
+        }
     }
 
     public static File getSystemDir() {

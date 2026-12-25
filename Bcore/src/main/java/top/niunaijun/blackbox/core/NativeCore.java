@@ -51,20 +51,21 @@ public class NativeCore {
     );
 
     /**
-     * Enables or disables fake-root spoofing for the current process. When enabled, libc
-     * identity/path hooks and the root property spoof become active and child processes created
-     * through {@code Runtime.exec}/{@code ProcessBuilder} are rewritten so fake {@code su}
-     * invocations work. {@code helperScriptPath} is the shell helper installed by
-     * {@code FakeSuInstaller}.
+     * Reads {@code length} bytes of this process' own address space at {@code addr} into
+     * {@code buffer[offset..]}. Backed by {@code process_vm_readv(getpid(), ...)}.
+     *
+     * @return number of bytes read (&gt;= 0), or a negative value when the syscall failed and the
+     * caller should fall back to {@code /proc/self/mem}.
      */
-    public static native void setFakeRootEnabled(boolean enabled, String helperScriptPath);
+    public static native int readMemory(long addr, byte[] buffer, int offset, int length);
 
     /**
-     * Native diagnostics for the fake-root layer: live libc probe values (getuid/geteuid/access/
-     * stat), hook installation status and hook hit counters as newline separated {@code key=value}
-     * lines. Never throws; returns an empty string when the native library is unavailable.
+     * Writes {@code length} bytes from {@code data[offset..]} into this process' own address
+     * space at {@code addr}. Backed by {@code process_vm_writev(getpid(), ...)}.
+     *
+     * @return number of bytes written (&gt;= 0), or a negative value when the syscall failed.
      */
-    public static native String nativeDiagnostics();
+    public static native int writeMemory(long addr, byte[] data, int offset, int length);
 
 
     @Keep
@@ -78,13 +79,6 @@ public class NativeCore {
                 return origCallingUid;
 
             if (origCallingUid == BlackBoxCore.getHostUid()) {
-                // Fake root: the guest process sees itself (Binder.getCallingUid with no remote
-                // transaction, or a call from a sibling guest process) as uid 0. Real calls from
-                // system_server / other system UIDs are left untouched.
-                if (top.niunaijun.blackbox.fake.root.FakeRootManager.isEnabled()) {
-                    return 0;
-                }
-
                 String appPackageName = BlackBoxCore.getAppPackageName();
                 if (appPackageName != null && appPackageName.equals("com.google.android.gms")){
                     

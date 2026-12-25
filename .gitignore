@@ -41,6 +41,7 @@ inspiration/
 # Markdown notes and local instructions
 *.md
 !README.md
+!docs/CONTROL_API.md
 
 # Local test artifacts /
 BlacksBlackBox.png

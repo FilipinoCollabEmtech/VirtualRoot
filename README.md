@@ -5,6 +5,34 @@ Android app virtualization fork focused on modern Android compatibility and prac
 **In short**: Android 14+ support, Android 16 network/compat hardening, QoL improvements, and slight privacy hardening!
 
 
+## VirtualRoot control surface (container power, no real root)
+
+This fork adds an external, token-gated JSON-RPC 2.0 control API that runs inside the host app
+(VirtualRoot) and exposes container-level access to guest apps without real root or fake-root
+spoofing:
+
+- **Control API** – loopback HTTP (`GET /capabilities`, `POST /rpc`) plus an abstract Unix socket,
+  configured in `<files>/vr-debug/control-config.json` (enabled, token, bind, port, read-only,
+  allow-memory-write, socket). Read-only by default; memory writes are off by default.
+- **Guest registry & processes** – installed guests with real host-readable data roots
+  (`<virtualRoot>/data/user/0/<pkg>/…`), external roots, and all running processes with
+  `/proc/<pid>/cmdline` and uncapped `/proc/<pid>/maps`.
+- **Filesystem bridge** – list/stat/read/write/mkdir/rename/delete, chunked push/pull, zip
+  import/export, path resolution and watch on virtual paths (`/data/data/<pkg>/…`,
+  `/sdcard/…`, `/sdcard/Android/data/<pkg>/…`).
+- **Memory API (read-first)** – maps, chunked reads, value scans (int/float/double/string/hex),
+  refine, paginated sessions, and guarded + verified writes behind explicit switches.
+- **CLI shim** – `python tools/vrctl.py` (no `run-as` needed): `adb forward tcp:8765 tcp:8765`,
+  then `vrctl.py --token <token> capabilities|guests|processes|fs|mem|config|log`.
+
+The old fake-root spoofing (uid 0 / fake `su` / libc hooks) was removed because it broke WebView
+and other components that refuse to run in privileged processes. The server is managed from the
+**Control Console** (overflow menu → *Control Console*).
+
+See **[docs/CONTROL_API.md](docs/CONTROL_API.md)** for the full method reference, path mapping,
+limits and security notes.
+
+
 ## Why this fork? + Scope
 
 I made this fork to make the apps I actually care about usable in a virtualized setup.

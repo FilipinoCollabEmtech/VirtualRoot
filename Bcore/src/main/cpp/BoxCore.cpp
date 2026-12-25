@@ -14,7 +14,10 @@
 #include <Hook/BinderHook.h>
 #include <Hook/DexFileHook.h>
 #include <Hook/RuntimeHook.h>
-#include <Hook/FakeRootHook.h>
+#include <sys/uio.h>
+#include <unistd.h>
+#include <errno.h>
+#include <stdint.h>
 #include "Utils/HexDump.h"
 #include "Utils/VirtualSpoof.h"
 #include "Utils/LinkerReservationHook.h"
@@ -82,7 +85,6 @@ void nativeHook(JNIEnv *env) {
 
     BinderHook::init(env);
     DexFileHook::init(env);
-    FakeRootHook::init(env);
 }
 
 void hideXposed(JNIEnv *env, jclass clazz) {
@@ -186,28 +188,60 @@ void setDeviceSpoof(JNIEnv *env, jclass clazz,
     if (serial) env->ReleaseStringUTFChars(serial, c_serial);
 }
 
-void setFakeRootEnabled(JNIEnv *env, jclass clazz, jboolean enabled, jstring helperScriptPath) {
-    std::string path;
-    if (helperScriptPath != nullptr) {
-        const char *c_path = env->GetStringUTFChars(helperScriptPath, nullptr);
-        if (c_path != nullptr) {
-            path = c_path;
-            env->ReleaseStringUTFChars(helperScriptPath, c_path);
-        }
+/**
+ * In-process memory access for the VirtualRoot memory API. Uses process_vm_readv /
+ * process_vm_writev against getpid() so guest processes can inspect their own address space
+ * without root or ptrace. Returns -1 when the syscall is unavailable/blocked so the Java caller
+ * can fall back to /proc/self/mem.
+ */
+jint readMemory(JNIEnv *env, jclass clazz, jlong addr, jbyteArray buffer, jint offset, jint length) {
+    if (buffer == nullptr || addr <= 0 || offset < 0 || length <= 0) {
+        return -1;
     }
-    FakeRootHook::init(env);
-    FakeRootHook::setEnabled(enabled == JNI_TRUE, path);
+    jsize arrayLength = env->GetArrayLength(buffer);
+    if (offset > arrayLength || length > arrayLength - offset) {
+        return -1;
+    }
+    void *ptr = env->GetPrimitiveArrayCritical(buffer, nullptr);
+    if (ptr == nullptr) {
+        return -1;
+    }
+    struct iovec local = { (void *) ((char *) ptr + offset), (size_t) length };
+    struct iovec remote = { (void *) (uintptr_t) addr, (size_t) length };
+    ssize_t n = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
+    env->ReleasePrimitiveArrayCritical(buffer, ptr, 0);
+    if (n < 0) {
+        return -1;
+    }
+    return (jint) n;
 }
 
-jstring nativeDiagnostics(JNIEnv *env, jclass clazz) {
-    std::string text = FakeRootHook::diagnostics();
-    return env->NewStringUTF(text.c_str());
+jint writeMemory(JNIEnv *env, jclass clazz, jlong addr, jbyteArray data, jint offset, jint length) {
+    if (data == nullptr || addr <= 0 || offset < 0 || length <= 0) {
+        return -1;
+    }
+    jsize arrayLength = env->GetArrayLength(data);
+    if (offset > arrayLength || length > arrayLength - offset) {
+        return -1;
+    }
+    void *ptr = env->GetPrimitiveArrayCritical(data, nullptr);
+    if (ptr == nullptr) {
+        return -1;
+    }
+    struct iovec local = { (void *) ((char *) ptr + offset), (size_t) length };
+    struct iovec remote = { (void *) (uintptr_t) addr, (size_t) length };
+    ssize_t n = process_vm_writev(getpid(), &local, 1, &remote, 1, 0);
+    env->ReleasePrimitiveArrayCritical(data, ptr, JNI_ABORT);
+    if (n < 0) {
+        return -1;
+    }
+    return (jint) n;
 }
 
 static JNINativeMethod gMethods[] = {
         {"disableHiddenApi", "()Z",                               (void *) disableHiddenApi},
-        {"nativeDiagnostics", "()Ljava/lang/String;",             (void *) nativeDiagnostics},
-        {"setFakeRootEnabled", "(ZLjava/lang/String;)V",          (void *) setFakeRootEnabled},
+        {"readMemory", "(J[BII)I",                                (void *) readMemory},
+        {"writeMemory", "(J[BII)I",                               (void *) writeMemory},
         {"disableResourceLoading", "()Z",                         (void *) disableResourceLoading},
         {"enableChromiumLinkerReservationCompatibility", "(Ljava/lang/String;)V", (void *) enableChromiumLinkerReservationCompatibility},
         {"hideXposed", "()V",                                     (void *) hideXposed},

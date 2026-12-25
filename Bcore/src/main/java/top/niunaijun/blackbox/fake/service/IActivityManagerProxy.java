@@ -958,9 +958,6 @@ public class IActivityManagerProxy extends ClassInvocationStub {
     public static class checkPermission extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            if (top.niunaijun.blackbox.fake.root.FakeRootManager.isEnabled()) {
-                return PackageManager.PERMISSION_GRANTED;
-            }
             MethodParameterUtils.replaceLastUid(args);
             String permission = (String) args[0];
             if (permission.equals(Manifest.permission.ACCOUNT_MANAGER)

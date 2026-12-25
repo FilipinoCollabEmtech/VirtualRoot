@@ -468,7 +468,9 @@ public class BActivityThread extends IBActivityThread.Stub {
         }
 
         NativeCore.init(Build.VERSION.SDK_INT);
-        top.niunaijun.blackbox.fake.root.FakeRootManager.applyToCurrentProcess(getUserId());
+        // VirtualRoot: start the in-process control agent (heartbeat + memory/filesystem backends).
+        // Fake-root spoofing is intentionally not applied: guests see the real host uid.
+        top.niunaijun.blackbox.fake.debug.VirtualRootDebugAgent.startIfNeeded();
         if (applicationInfo.nativeLibraryDir != null
                 && new File(applicationInfo.nativeLibraryDir, "libchrome.so").isFile()) {
             NativeCore.enableChromiumLinkerReservationCompatibility(applicationInfo.nativeLibraryDir);

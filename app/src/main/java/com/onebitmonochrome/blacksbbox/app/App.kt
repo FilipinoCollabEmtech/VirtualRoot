@@ -83,5 +83,13 @@ class App : Application() {
         } catch (e: Exception) {
             Log.e("App", "Error in onCreate: ${e.message}")
         }
+
+        // VirtualRoot control surface (HTTP JSON-RPC on loopback + abstract socket). Failures
+        // must never prevent the host app from starting.
+        try {
+            top.niunaijun.blackbox.fake.control.ControlServer.start(this)
+        } catch (e: Throwable) {
+            Log.e("App", "Error starting control server: ${e.message}")
+        }
     }
 }

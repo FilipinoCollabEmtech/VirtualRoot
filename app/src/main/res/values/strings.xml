@@ -80,8 +80,6 @@
     <string name="enable_xposed">Enable Xposed Framework</string>
     <string name="hider">Hide</string>
     <string name="hide_root">Hide Root</string>
-    <string name="fake_root_title">Fake Root (Experimental)</string>
-    <string name="fake_root_summary">In guest apps, report uid 0, spoof su/root properties and grant permissions. Restart guest apps to apply.</string>
     <string name="hide_xposed">Hide Xposed</string>
     <string name="userRemark">User Remark</string>
     <string name="done">Done</string>
@@ -227,18 +225,29 @@
     <string name="share_logs_preparing">Preparing logs...</string>
     <string name="share_logs_failed">Failed to prepare logs</string>
 
-    <string name="debug_console_menu">Debug Root Console</string>
-    <string name="debug_console_title">Debug Root Console</string>
-    <string name="debug_console_summary">Inspect fake root from inside running guest processes. The toggle applies to this profile; restart guest apps to apply it. Diagnostics queries each running guest process in-process and reports identity, fake su, root artifacts, properties, packages and permission checks.</string>
-    <string name="debug_console_fake_root_switch">Fake root for this profile</string>
-    <string name="debug_console_processes">Running guest processes</string>
-    <string name="debug_console_no_processes">No running guest processes. Launch an app inside VirtualRoot first.</string>
-    <string name="debug_console_refresh">Refresh Processes</string>
+    <string name="debug_console_menu">Control Console</string>
+    <string name="debug_console_title">Control Console</string>
+    <string name="debug_console_summary">VirtualRoot control surface for managing guests and inspecting their storage and memory. The HTTP JSON-RPC endpoint listens on loopback (default 127.0.0.1:8765) and an abstract Unix socket is also provided; both require the token below. Read-only mode is on by default and blocks filesystem and memory writes. Memory writes additionally need the memory-write switch.</string>
+    <string name="debug_console_control_enabled">Control API enabled (HTTP + socket)</string>
+    <string name="debug_console_control_readonly">Read-only mode (block filesystem and memory writes)</string>
+    <string name="debug_console_control_memwrite">Allow memory writes (also needs read-only mode off)</string>
+    <string name="debug_console_control_section">Control API</string>
+    <string name="debug_console_copy_endpoint">Copy endpoint</string>
+    <string name="debug_console_copy_token">Copy token</string>
+    <string name="debug_console_rotate_token">Rotate token</string>
+    <string name="debug_console_token_rotated">Control API token rotated</string>
+    <string name="debug_console_processes">Guests and running processes</string>
+    <string name="debug_console_no_processes">No guest apps yet. Install an app into VirtualRoot first.</string>
+    <string name="debug_console_refresh">Refresh</string>
     <string name="debug_console_run">Run In-Process Diagnostics</string>
     <string name="debug_console_copy">Copy Report</string>
     <string name="debug_console_running">Running diagnostics on %1$d guest process(es)...</string>
     <string name="debug_console_no_response">No response from guest process (not running, or its debug agent is not active).</string>
-    <string name="debug_console_copied">Report copied to clipboard</string>
-    <string name="debug_console_report_header">VirtualRoot Debug Root Console report</string>
+    <string name="debug_console_copied">Copied to clipboard</string>
+    <string name="debug_console_report_header">VirtualRoot Control Console report</string>
     <string name="debug_console_host_section">Host process</string>
+    <string name="overlay_permission_title">Display over other apps</string>
+    <string name="overlay_permission_message">VirtualRoot shows floating controls inside guest apps (for example the BedWars External panel). Grant \"Display over other apps\" so those overlays can appear. You can change this later in system settings.</string>
+    <string name="overlay_permission_grant">Grant</string>
+    <string name="overlay_permission_later">Later</string>
 </resources>

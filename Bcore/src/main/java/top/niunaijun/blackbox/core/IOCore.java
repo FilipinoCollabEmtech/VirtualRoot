@@ -141,7 +141,7 @@ public class IOCore {
                 blackRule.add("/sdcard/Pictures");
                 blackRule.add(String.format("/storage/emulated/%d/Pictures", systemUserId));
             }
-            if (BlackBoxCore.get().isHideRoot() && !top.niunaijun.blackbox.fake.root.FakeRootManager.isEnabled()) {
+            if (BlackBoxCore.get().isHideRoot()) {
                 hideRoot(rule);
             }
             proc(rule);

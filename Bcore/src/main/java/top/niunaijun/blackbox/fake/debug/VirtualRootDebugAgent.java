@@ -6,6 +6,7 @@ import android.os.Process;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -15,23 +16,31 @@ import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.utils.Slog;
 
 /**
- * Guest-side agent that answers diagnostics requests from the host Debug Root Console.
+ * Guest-side agent that runs inside every guest process started by VirtualRoot.
  *
- * <p>Started once per guest process from {@code FakeRootManager.applyToCurrentProcess}. Runs a
- * daemon thread that watches the mailbox directory with {@link FileObserver} and also polls every
- * few seconds as a fallback (some kernels/OEM ROMs drop inotify events on app-private dirs).
- * Requests are matched by target PID, or by package/user id when {@code targetPid <= 0}.</p>
+ * <p>Two jobs:</p>
+ * <ul>
+ *   <li><b>Heartbeat:</b> publishes {@code <host files>/vr-debug/guests/<pid>.json} once per
+ *       second so the host control API can map host PIDs to guest packages, process names and
+ *       users.</li>
+ *   <li><b>Request mailbox:</b> watches {@code <host files>/vr-debug/requests/} with a
+ *       {@link FileObserver} and also polls as a fallback; answers actions such as
+ *       {@code diagnose}, {@code ping}, {@code guest_info} and the {@code mem_*} family
+ *       (implemented in {@link VirtualRootMemory}).</li>
+ * </ul>
  *
- * <p>Requests are answered on short-lived worker threads so that a slow fake-{@code su} probe
- * never blocks the watcher loop.</p>
+ * <p>Requests are matched by target PID, or by package/user id when {@code targetPid <= 0}.
+ * Requests are answered on short-lived worker threads so a slow memory scan never blocks the
+ * watcher loop.</p>
  */
 public final class VirtualRootDebugAgent {
     private static final String TAG = "VRDebugAgent";
 
-    private static final long POLL_INTERVAL_MS = 2000L;
+    private static final long POLL_INTERVAL_MS = 750L;
+    private static final long HEARTBEAT_INTERVAL_MS = 1000L;
     private static final long INITIAL_RETRY_MS = 500L;
     private static final int INITIAL_RETRIES = 20;
-    private static final int HANDLED_CAPACITY = 256;
+    private static final int HANDLED_CAPACITY = 512;
 
     private static final AtomicBoolean sStarted = new AtomicBoolean(false);
 
@@ -82,6 +91,8 @@ public final class VirtualRootDebugAgent {
             return;
         }
 
+        startHeartbeat();
+
         final File watchDir = dir;
         FileObserver observer = null;
         try {
@@ -121,6 +132,107 @@ public final class VirtualRootDebugAgent {
             }
         }
     }
+
+    // ---------------------------------------------------------------------------------------
+    // Heartbeat
+    // ---------------------------------------------------------------------------------------
+
+    private static final AtomicBoolean sHeartbeatStarted = new AtomicBoolean(false);
+
+    private static void startHeartbeat() {
+        if (!sHeartbeatStarted.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            Thread thread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    while (true) {
+                        try {
+                            writeHeartbeat();
+                        } catch (Throwable t) {
+                            // Heartbeats must never crash the guest process.
+                        }
+                        sleepQuietly(HEARTBEAT_INTERVAL_MS);
+                    }
+                }
+            }, "vr-debug-heartbeat");
+            thread.setDaemon(true);
+            thread.start();
+        } catch (Throwable t) {
+            Slog.w(TAG, "Unable to start heartbeat thread", t);
+        }
+    }
+
+    private static void writeHeartbeat() {
+        File dir = VirtualRootDebugMailbox.getGuestsDir();
+        if (dir == null) {
+            return;
+        }
+        int pid = Process.myPid();
+        JSONObject hb = new JSONObject();
+        long now = System.currentTimeMillis();
+        try {
+            int bpid = -1;
+            int buid = -1;
+            try {
+                bpid = BActivityThread.getAppPid();
+            } catch (Throwable ignored) {
+            }
+            try {
+                buid = BActivityThread.getBUid();
+            } catch (Throwable ignored) {
+            }
+            hb.put("pid", pid);
+            hb.put("bpid", bpid);
+            hb.put("buid", buid);
+            hb.put("guestPackage", currentPackage());
+            hb.put("guestProcess", currentProcessName());
+            hb.put("userId", currentUserId());
+            hb.put("uid", Process.myUid());
+            hb.put("cmdline", readCmdline(pid));
+            hb.put("startedAt", sStartedAt);
+            hb.put("updatedAt", now);
+            File target = new File(dir, pid + ".json");
+            VirtualRootDebugMailbox.writeAtomic(target,
+                    hb.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static final long sStartedAt = System.currentTimeMillis();
+
+    private static String readCmdline(int pid) {
+        FileInputStream in = null;
+        try {
+            in = new FileInputStream("/proc/" + pid + "/cmdline");
+            byte[] buf = new byte[512];
+            int n = in.read(buf);
+            if (n <= 0) {
+                return "";
+            }
+            String s = new String(buf, 0, n, StandardCharsets.UTF_8);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < s.length(); i++) {
+                char ch = s.charAt(i);
+                sb.append(ch == '\0' ? ' ' : ch);
+            }
+            return sb.toString().trim();
+        } catch (Throwable t) {
+            return "";
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Request handling
+    // ---------------------------------------------------------------------------------------
 
     /**
      * Scans the mailbox directory once and dispatches any new request that targets this process.
@@ -201,12 +313,14 @@ public final class VirtualRootDebugAgent {
 
     private static void dispatch(final File dir, final JSONObject request) {
         try {
+            String action = request.optString("action", "");
+            String threadName = action.startsWith("mem_") ? "vr-mem-" + action : "vr-debug-answer";
             Thread worker = new Thread(new Runnable() {
                 @Override
                 public void run() {
                     answer(dir, request);
                 }
-            }, "vr-debug-answer");
+            }, threadName);
             worker.setDaemon(true);
             worker.start();
         } catch (Throwable t) {
@@ -220,6 +334,7 @@ public final class VirtualRootDebugAgent {
         if (nonce.isEmpty()) {
             return;
         }
+        JSONObject params = request.optJSONObject("params");
         try {
             JSONObject response;
             if (VirtualRootDebugMailbox.ACTION_PING.equals(action)) {
@@ -232,9 +347,17 @@ public final class VirtualRootDebugAgent {
                 response.put("guestPackage", currentPackage());
                 response.put("guestProcess", currentProcessName());
                 response.put("userId", currentUserId());
-                response.put("fakeRootEnabled", VirtualRootDebug.isFakeRootEnabled());
-                response.put("fakeRootApplied", VirtualRootDebug.isFakeRootApplied());
+            } else if (action != null && action.startsWith("mem_")) {
+                response = VirtualRootMemory.handle(action, params);
+                response.put("nonce", nonce);
+                response.put("kind", "response");
+                response.put("protocol", VirtualRootDebug.PROTOCOL_VERSION);
+                response.put("timestamp", System.currentTimeMillis());
+                response.put("guestPackage", currentPackage());
+                response.put("guestProcess", currentProcessName());
+                response.put("userId", currentUserId());
             } else {
+                // diagnose / guest_info / anything unknown: return the full guest snapshot.
                 response = VirtualRootDebug.buildResponse(nonce);
             }
             File out = new File(dir,
@@ -242,10 +365,21 @@ public final class VirtualRootDebugAgent {
             boolean ok = VirtualRootDebugMailbox.writeAtomic(out,
                     response.toString().getBytes(StandardCharsets.UTF_8));
             Slog.d(TAG, "Answered " + action + " nonce=" + nonce + " pid=" + Process.myPid()
-                    + " ok=" + ok + " passed=" + response.optInt("passed", -1)
-                    + " failed=" + response.optInt("failed", -1));
+                    + " ok=" + ok + (response.has("error") ? " error=" + response.optString("error") : ""));
         } catch (Throwable t) {
             Slog.w(TAG, "Unable to answer request " + nonce, t);
+            try {
+                JSONObject err = new JSONObject();
+                err.put("nonce", nonce);
+                err.put("kind", "response");
+                err.put("error", t.getClass().getSimpleName() + ": " + t.getMessage());
+                err.put("pid", Process.myPid());
+                File out = new File(dir,
+                        VirtualRootDebugMailbox.responseName(nonce, Process.myPid()));
+                VirtualRootDebugMailbox.writeAtomic(out,
+                        err.toString().getBytes(StandardCharsets.UTF_8));
+            } catch (Throwable ignored) {
+            }
         }
     }
 

@@ -36,7 +36,6 @@ Utils/elf_util.cpp \
 Utils/LinkerReservationHook.cpp \
 Hook/DexFileHook.cpp \
 Hook/FileSystemHook.cpp \
-Hook/FakeRootHook.cpp \
 Utils/VirtualSpoof.cpp \
 Utils/HexDump.cpp \
 Utils/AntiDetection.cpp \

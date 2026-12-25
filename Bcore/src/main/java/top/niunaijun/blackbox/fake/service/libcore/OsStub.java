@@ -1,7 +1,6 @@
 package top.niunaijun.blackbox.fake.service.libcore;
 
 import android.os.Process;
-import android.system.OsConstants;
 import android.system.StructStat;
 
 import java.lang.reflect.InvocationTargetException;
@@ -15,8 +14,6 @@ import top.niunaijun.blackbox.entity.AppConfig;
 import top.niunaijun.blackbox.fake.hook.ClassInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
-import top.niunaijun.blackbox.fake.root.FakeRootArtifacts;
-import top.niunaijun.blackbox.fake.root.FakeRootManager;
 import top.niunaijun.blackbox.utils.Reflector;
 
 
@@ -56,20 +53,10 @@ public class OsStub extends ClassInvocationStub {
                 if (args[i] instanceof String && ((String) args[i]).startsWith("/")) {
                     String orig = (String) args[i];
                     args[i] = IOCore.get().redirectPath(orig);
-
-
-
                 }
             }
         }
         return super.invoke(proxy, method, args);
-    }
-
-    private static String stringArg(Object[] args, int index) {
-        if (args == null || args.length <= index || !(args[index] instanceof String)) {
-            return null;
-        }
-        return (String) args[index];
     }
 
     private static Object invokeUnwrapped(Object who, Method method, Object[] args) throws Throwable {
@@ -80,23 +67,13 @@ public class OsStub extends ClassInvocationStub {
         }
     }
 
-    private static StructStat createFakeRootFileStat(boolean directory) {
-        long now = System.currentTimeMillis() / 1000L;
-        int mode = (directory ? OsConstants.S_IFDIR : OsConstants.S_IFREG) | 0755;
-        long nlink = directory ? 2L : 1L;
-        long size = directory ? 4096L : 1024L;
-        // st_dev, st_ino, st_mode, st_nlink, st_uid, st_gid, st_rdev, st_size,
-        // st_atime, st_mtime, st_ctime, st_blksize, st_blocks
-        return new StructStat(0L, 0L, mode, nlink, 0, 0, 0L, size, now, now, now, 4096L, 8L);
-    }
-
     @ProxyMethod("getuid")
     public static class getuid extends MethodHook {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             int callUid = (int) method.invoke(who, args);
-            return getFakeUid(callUid);
+            return resolveGuestUid(callUid);
         }
     }
 
@@ -105,9 +82,6 @@ public class OsStub extends ClassInvocationStub {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            if (FakeRootManager.isEnabled()) {
-                return 0;
-            }
             return method.invoke(who, args);
         }
     }
@@ -117,9 +91,6 @@ public class OsStub extends ClassInvocationStub {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            if (FakeRootManager.isEnabled()) {
-                return 0;
-            }
             return method.invoke(who, args);
         }
     }
@@ -129,9 +100,6 @@ public class OsStub extends ClassInvocationStub {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            if (FakeRootManager.isEnabled()) {
-                return 0;
-            }
             return method.invoke(who, args);
         }
     }
@@ -141,10 +109,6 @@ public class OsStub extends ClassInvocationStub {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            String path = stringArg(args, 0);
-            if (FakeRootManager.isEnabled() && FakeRootArtifacts.isRootArtifactPath(path)) {
-                return true;
-            }
             return invokeUnwrapped(who, method, args);
         }
     }
@@ -154,17 +118,11 @@ public class OsStub extends ClassInvocationStub {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            String path = stringArg(args, 0);
-            if (FakeRootManager.isEnabled() && FakeRootArtifacts.isRootArtifactPath(path)) {
-                return createFakeRootFileStat(FakeRootArtifacts.isRootArtifactDirectory(path));
-            }
-            Object invoke = null;
+            Object invoke = invokeUnwrapped(who, method, args);
             try {
-                invoke = method.invoke(who, args);
-            } catch (Throwable e) {
-                throw e.getCause() != null ? e.getCause() : e;
+                Reflector.with(invoke).field("st_uid").set(resolveGuestUid(-1));
+            } catch (Throwable ignored) {
             }
-            Reflector.with(invoke).field("st_uid").set(getFakeUid(-1));
             return invoke;
         }
     }
@@ -174,26 +132,17 @@ public class OsStub extends ClassInvocationStub {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            String path = stringArg(args, 0);
-            if (FakeRootManager.isEnabled() && FakeRootArtifacts.isRootArtifactPath(path)) {
-                return createFakeRootFileStat(FakeRootArtifacts.isRootArtifactDirectory(path));
-            }
-            Object invoke = invokeUnwrapped(who, method, args);
-            if (FakeRootManager.isEnabled()) {
-                try {
-                    Reflector.with(invoke).field("st_uid").set(0);
-                } catch (Throwable ignored) {
-                }
-            }
-            return invoke;
+            return invokeUnwrapped(who, method, args);
         }
     }
 
-    private static int getFakeUid(int callUid) {
-        if (FakeRootManager.isEnabled()) {
-            return 0;
-        }
-        if (callUid > 0 && callUid <= Process.FIRST_APPLICATION_UID)
+    /**
+     * Maps the real host uid to the guest's virtual uid so apps see a stable per-guest identity.
+     * Never returns 0: fake-root spoofing was removed because uid 0 breaks WebView and other
+     * components that refuse to run in privileged processes.
+     */
+    private static int resolveGuestUid(int callUid) {
+        if (callUid > 0 && callUid < Process.FIRST_APPLICATION_UID)
             return callUid;
 
         AppConfig appConfig = BlackBoxCore.getAppConfig();

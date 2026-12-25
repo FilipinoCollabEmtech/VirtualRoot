@@ -46,8 +46,6 @@
     <string name="enable_xposed">啟用Xposed框架</string>
     <string name="hider">偽裝</string>
     <string name="hide_root">隱藏Root</string>
-    <string name="fake_root_title">虛擬Root（實驗性）</string>
-    <string name="fake_root_summary">在虛擬應用內模擬 uid 0、su 與 Root 屬性，並自動授予權限。重新啟動虛擬應用後生效。</string>
     <string name="hide_xposed">隱藏Xposed</string>
     <string name="userRemark">用戶備註</string>
     <string name="done">確定</string>

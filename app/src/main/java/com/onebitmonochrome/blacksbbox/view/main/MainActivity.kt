@@ -60,6 +60,7 @@ class MainActivity : LoadingActivity() {
     private var freezeDownRawY = 0f
     private var freezeDownDragX = 0f
     private var freezeDownDragY = 0f
+    private var overlayPermissionPrompted = false
 
     companion object {
         private const val TAG = "MainActivity"
@@ -153,6 +154,47 @@ class MainActivity : LoadingActivity() {
             updateFreezeFabState()
         } catch (e: Exception) {
             Log.e(TAG, "Error refreshing freeze FAB state: ${e.message}")
+        }
+        checkOverlayPermission()
+    }
+
+    /**
+     * Guest apps that show floating panels (for example the BedWars External overlay) need the
+     * host app to hold the "Display over other apps" app-op. Ask once per process when missing.
+     */
+    private fun checkOverlayPermission() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M) {
+                return
+            }
+            if (android.provider.Settings.canDrawOverlays(this)) {
+                return
+            }
+            if (overlayPermissionPrompted) {
+                return
+            }
+            overlayPermissionPrompted = true
+            MaterialDialog(this).show {
+                title(text = getString(R.string.overlay_permission_title))
+                message(text = getString(R.string.overlay_permission_message))
+                positiveButton(text = getString(R.string.overlay_permission_grant)) {
+                    try {
+                        startActivity(
+                                Intent(
+                                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:$packageName")
+                                )
+                        )
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error opening overlay settings: ${e.message}")
+                    }
+                }
+                negativeButton(text = getString(R.string.overlay_permission_later)) {
+                    Log.w(TAG, "User postponed overlay permission")
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking overlay permission: ${e.message}")
         }
     }
 

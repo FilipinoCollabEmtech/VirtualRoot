@@ -67,6 +67,8 @@ public final class VirtualRootDebugMailbox {
         }
     }
 
+    public static final String GUESTS_DIR_NAME = "guests";
+
     public static File getMailboxDir() {
         try {
             Context context = BlackBoxCore.getContext();
@@ -77,6 +79,36 @@ public final class VirtualRootDebugMailbox {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /** Root of all VirtualRoot state directories: {@code <host files>/vr-debug}. */
+    public static File getDebugDir() {
+        try {
+            Context context = BlackBoxCore.getContext();
+            if (context == null) {
+                return null;
+            }
+            File dir = new File(context.getFilesDir(), DIR_NAME);
+            if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
+                return null;
+            }
+            return dir;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Directory where guest processes publish their heartbeat files ({@code <pid>.json}). */
+    public static File getGuestsDir() {
+        File root = getDebugDir();
+        if (root == null) {
+            return null;
+        }
+        File dir = new File(root, GUESTS_DIR_NAME);
+        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
+            return null;
+        }
+        return dir;
     }
 
     public static File ensureMailboxDir() {
@@ -102,6 +134,11 @@ public final class VirtualRootDebugMailbox {
 
     public static JSONObject createRequest(String nonce, int targetPid, String targetPackage,
                                            int userId, String action) {
+        return createRequest(nonce, targetPid, targetPackage, userId, action, null);
+    }
+
+    public static JSONObject createRequest(String nonce, int targetPid, String targetPackage,
+                                           int userId, String action, JSONObject params) {
         JSONObject request = new JSONObject();
         try {
             request.put("nonce", nonce);
@@ -111,10 +148,58 @@ public final class VirtualRootDebugMailbox {
             request.put("targetPackage", targetPackage == null ? "" : targetPackage);
             request.put("userId", userId);
             request.put("action", action == null ? ACTION_DIAGNOSE : action);
+            if (params != null) {
+                request.put("params", params);
+            }
             request.put("createdAt", System.currentTimeMillis());
         } catch (Throwable ignored) {
         }
         return request;
+    }
+
+    /**
+     * Sends a single action (with optional JSON params) to one guest process and blocks until the
+     * response arrives or {@code timeoutMs} elapses. The request/response files are removed
+     * before returning. Returns {@code null} on timeout or when the mailbox is unavailable; a
+     * guest-side error is returned as a JSON object with an {@code "error"} member.
+     */
+    public static JSONObject call(int targetPid, String action, JSONObject params, long timeoutMs) {
+        File dir = ensureMailboxDir();
+        if (dir == null || targetPid <= 0) {
+            return null;
+        }
+        String nonce = newNonce();
+        JSONObject request = createRequest(nonce, targetPid, null, -1, action, params);
+        if (writeRequest(dir, request) == null) {
+            return null;
+        }
+        JSONObject response = null;
+        File responseFile = new File(dir, responseName(nonce, targetPid));
+        long deadline = System.currentTimeMillis() + Math.max(100L, timeoutMs);
+        while (true) {
+            if (responseFile.isFile() && responseFile.length() > 0) {
+                String text = readText(responseFile);
+                if (text != null && !text.isEmpty()) {
+                    try {
+                        response = new JSONObject(text);
+                        break;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                break;
+            }
+            sleepQuietly(25L);
+        }
+        deleteNonce(dir, nonce);
+        deleteResponse(dir, nonce, targetPid);
+        return response;
+    }
+
+    /** Convenience overload with the default timeout. */
+    public static JSONObject call(int targetPid, String action, JSONObject params) {
+        return call(targetPid, action, params, DEFAULT_TIMEOUT_MS);
     }
 
     /**
