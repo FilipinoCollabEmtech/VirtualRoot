@@ -712,23 +712,25 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             String authority = (String) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
             if (BlackBoxMediaContract.PUBLIC_AUTHORITY.equals(authority)) {
-                ProviderInfo providerInfo = BlackBoxCore.getPackageManager()
-                        .resolveContentProvider(BlackBoxCore.getHostPkg() + ".blackbox.MediaProvider", flags);
-                if (providerInfo != null) {
-                    providerInfo = new ProviderInfo(providerInfo);
+                // Resolve the host MediaProvider through the original binder. Going through
+                // BlackBoxCore.getPackageManager() here would re-enter this hook through the
+                // ApplicationPackageManager.mPM proxy and recurse forever.
+                Object[] hostArgs = args.clone();
+                hostArgs[0] = BlackBoxCore.getHostPkg() + ".blackbox.MediaProvider";
+                MethodParameterUtils.replaceUserIdIfNeeded(hostArgs, hostArgs.length - 1);
+                Object hostResolved = method.invoke(who, hostArgs);
+                if (hostResolved instanceof ProviderInfo) {
+                    ProviderInfo providerInfo = new ProviderInfo((ProviderInfo) hostResolved);
                     providerInfo.authority = BlackBoxMediaContract.PUBLIC_AUTHORITY;
                     return providerInfo;
                 }
             }
             ProviderInfo providerInfo = BlackBoxCore.getBPackageManager().resolveContentProvider(authority, flags, BActivityThread.getUserId());
-            if (providerInfo == null) {
-                providerInfo = BlackBoxCore.getPackageManager().resolveContentProvider(authority, flags);
-                if (providerInfo != null && AppSystemEnv.isOpenPackage(providerInfo.packageName)) {
-                    return providerInfo;
-                }
-                return method.invoke(who, args);
+            if (providerInfo != null) {
+                return providerInfo;
             }
-            return providerInfo;
+            MethodParameterUtils.replaceUserIdIfNeeded(args, args.length - 1);
+            return method.invoke(who, args);
         }
     }
 
