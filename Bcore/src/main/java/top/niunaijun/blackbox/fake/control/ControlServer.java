@@ -12,6 +12,7 @@ import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -75,10 +76,47 @@ public final class ControlServer {
     }
 
     /**
+     * The control server must live in the main host process only. The host package also runs
+     * secondary processes (for example the {@code :black} daemon) that instantiate the same
+     * {@code Application} class; starting a second listener there would fight over the port and
+     * would not see configuration changes made from the UI process.
+     */
+    public static boolean isMainProcess() {
+        FileInputStream in = null;
+        try {
+            in = new FileInputStream("/proc/self/cmdline");
+            byte[] buf = new byte[256];
+            int n = in.read(buf);
+            if (n <= 0) {
+                return true;
+            }
+            int len = 0;
+            while (len < n && buf[len] != 0) {
+                len++;
+            }
+            String name = new String(buf, 0, len, StandardCharsets.UTF_8);
+            return !name.isEmpty() && name.indexOf(':') < 0;
+        } catch (Throwable t) {
+            return true;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    /**
      * Loads the persisted configuration and starts the listeners if enabled. Safe to call more
      * than once (e.g. from {@code Application.onCreate} and {@code MainActivity.onCreate}).
+     * No-op in secondary host processes.
      */
     public static void start(Context context) {
+        if (!isMainProcess()) {
+            return;
+        }
         synchronized (LOCK) {
             ControlConfig loaded = ControlConfig.load();
             sConfig = loaded;
@@ -89,7 +127,7 @@ public final class ControlServer {
 
     /** Persists and applies a new configuration, restarting listeners when required. */
     public static void applyConfig(ControlConfig next) {
-        if (next == null) {
+        if (next == null || !isMainProcess()) {
             return;
         }
         synchronized (LOCK) {
@@ -112,10 +150,16 @@ public final class ControlServer {
 
     /** Called after the user edits the config file by hand; reloads it from disk. */
     public static void reload() {
+        if (!isMainProcess()) {
+            return;
+        }
         applyConfig(ControlConfig.load());
     }
 
     public static void stop() {
+        if (!isMainProcess()) {
+            return;
+        }
         synchronized (LOCK) {
             sStarted = false;
             stopListenersLocked();

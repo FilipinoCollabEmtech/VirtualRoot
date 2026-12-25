@@ -111,6 +111,10 @@ class DebugRootConsoleActivity : BaseActivity() {
     }
 
     private fun refreshAll() {
+        try {
+            ControlServer.reload()
+        } catch (_: Throwable) {
+        }
         refreshStatus()
         refreshProcesses()
     }
