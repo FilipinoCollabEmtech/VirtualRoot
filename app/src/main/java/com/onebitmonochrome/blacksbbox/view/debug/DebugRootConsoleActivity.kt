@@ -133,24 +133,23 @@ class DebugRootConsoleActivity : BaseActivity() {
         viewBinding.refreshButton.isEnabled = false
         viewBinding.reportText.text = getString(R.string.debug_console_running, pids.size)
 
-        Thread({
+        Thread(Runnable {
             val started = System.currentTimeMillis()
-            val responses = try {
+            val responses: List<JSONObject>? = try {
                 VirtualRootDebugMailbox.queryProcesses(pids, DIAGNOSTICS_TIMEOUT_MS)
             } catch (t: Throwable) {
                 null
             }
             val elapsed = System.currentTimeMillis() - started
-            runOnUiThread {
-                if (isFinishing || isDestroyed) {
-                    return@runOnUiThread
+            runOnUiThread(Runnable {
+                if (!isFinishing && !isDestroyed) {
+                    viewBinding.runDiagnosticsButton.isEnabled = true
+                    viewBinding.refreshButton.isEnabled = true
+                    val report = formatReport(pids, responses, elapsed)
+                    lastReport = report
+                    viewBinding.reportText.text = report
                 }
-                viewBinding.runDiagnosticsButton.isEnabled = true
-                viewBinding.refreshButton.isEnabled = true
-                val report = formatReport(pids, responses, elapsed)
-                lastReport = report
-                viewBinding.reportText.text = report
-            }
+            })
         }, "vr-debug-console").start()
     }
 
@@ -287,7 +286,7 @@ class DebugRootConsoleActivity : BaseActivity() {
 
     companion object {
         private const val EXTRA_USER_ID = "userID"
-        private const val DIAGNOSTICS_TIMEOUT_MS = 10000L
+        private const val DIAGNOSTICS_TIMEOUT_MS = 12000L
 
         fun start(context: Context, userId: Int) {
             val intent = Intent(context, DebugRootConsoleActivity::class.java)

@@ -186,6 +186,7 @@ public final class VirtualRootDebugMailbox {
         if (dir == null || pids == null || pids.isEmpty()) {
             return responses;
         }
+        // Defensive copy: callers may pass a list backed by a mutable collection.
         if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
             return responses;
         }

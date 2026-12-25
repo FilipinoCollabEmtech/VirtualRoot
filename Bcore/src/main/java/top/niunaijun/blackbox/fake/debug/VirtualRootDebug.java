@@ -51,7 +51,7 @@ public final class VirtualRootDebug {
     public static final int PROTOCOL_VERSION = 1;
     public static final String MAGISK_PACKAGE = "com.topjohnwu.magisk";
 
-    private static final long EXEC_TIMEOUT_MS = 4000L;
+    private static final long EXEC_TIMEOUT_MS = 2500L;
     private static final int EXEC_OUTPUT_LIMIT = 8192;
 
     private VirtualRootDebug() {
