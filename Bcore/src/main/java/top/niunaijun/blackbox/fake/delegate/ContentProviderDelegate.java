@@ -98,6 +98,11 @@ public class ContentProviderDelegate {
             if (!sInjected.contains(providerName)) {
                 sInjected.add(providerName);
                 final IInterface iInterface = BRActivityThreadProviderClientRecordP.get(value).mProvider();
+                if (iInterface instanceof Proxy) {
+                    // Already wrapped by ContentProviderDelegate.update() when the provider was
+                    // acquired; wrapping it a second time only adds another proxy layer.
+                    continue;
+                }
                 BRActivityThreadProviderClientRecordP.get(value)._set_mProvider(
                         wrapProvider(iInterface, providerName));
                 BRActivityThreadProviderClientRecordP.get(value)._set_mNames(new String[]{providerName});
