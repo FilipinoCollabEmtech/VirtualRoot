@@ -12,14 +12,25 @@ app. It gives you container-level ("root-like", no real root) access to installe
 - **Memory access (read-first)** – region listing, chunked reads, value scans (byte, word, dword,
   qword, float, double, string, hex), refinement, paginated results, and guarded + verified
   writes behind three independent switches.
+- **Native hooks & patch plugins (priority 5)** – Dobby entry instrumentation of any native
+  symbol (e.g. `open` in `libc.so` or an exported function of a game library) with call counters
+  and last-argument snapshots, plus named patch plugins (`memWrite`, `fsWrite`, `fsDelete`) that
+  validate, back up and revert their changes.
+- **Scripting, automation & triggers (priority 6)** – host-side JSON step scripts (`call`, `set`,
+  `log`, `sleep`, `if`, `loop`, `fail` with `{{variable}}` substitution) and persisted triggers
+  (`interval`, `procStart`, `procStop`, `pathExists`, `fileChange`, `memValue`, `hookHit`) that
+  run a script or inline steps when a condition fires.
+- **Observability (priority 7)** – NDJSON event stream + in-memory ring, atomic counters and
+  host/guest metrics snapshots (`obs.events`, `obs.metrics`, `obs.guest`).
+- **Guest management & multi-instance (priority 8)** – `guests.launch`, `guests.stop`,
+  `guests.clearData`, virtual-user (instance) management (`guests.users`, `guests.createUser`,
+  `guests.deleteUser`) and `guests.clone` to install an existing guest into another instance.
 
 Fake-root spoofing (uid 0, fake `su`, libc identity hooks) was **removed**: guest processes see
 the real host uid, which keeps WebView and other security-sensitive components working.
 
-> Status: API version 1 implements priorities 1–4 of the roadmap (control API, guest registry,
-> filesystem bridge, memory read/scan/refine/write). Plugin hooks, scripting/triggers and
-> multi-instance management are not implemented yet; `GET /capabilities` reports them as `false`
-> under `features`.
+> Status: API version 1 implements priorities 1–8 of the roadmap. `GET /capabilities` reports the
+> available feature groups under `features`.
 
 ---
 
@@ -41,7 +52,7 @@ Default configuration:
 | `enabled` | `true` | Start the HTTP listener |
 | `bind` | `127.0.0.1` | HTTP bind address (loopback only by default) |
 | `port` | `8765` | HTTP port |
-| `readOnly` | `true` | Rejects every mutating method (fs writes, mkdir, rename, delete, push, zip import, transfer write/delete, memory write) |
+| `readOnly` | `true` | Rejects every mutating method (fs writes, mkdir, rename, delete, push, zip import, transfer write/delete, memory write, guest launch/stop/clearData/users/clone, hook install/uninstall/clear, patch save/delete/apply/revert, script save/delete, trigger save/delete/enable/reset, obs.events.clear) |
 | `allowMemoryWrite` | `false` | Memory writes need this **and** `readOnly=false` |
 | `socketEnabled` | `true` | Start the abstract Unix socket listener |
 | `token` | random 48-hex | Required for every request |
@@ -85,6 +96,26 @@ python tools/vrctl.py --token $TOKEN fs pull com.sandboxol.indiegame.bedwar \
        /sdcard/Android/data/com.sandboxol.indiegame.bedwar/files/res.pack --out res.pack
 python tools/vrctl.py --token $TOKEN mem scan --package com.sandboxol.indiegame.bedwar \
        --type dword --value 1000 --writable-only
+
+# priority 5-8
+python tools/vrctl.py --token $TOKEN hooks install -p com.sandboxol.indiegame.bedwar --symbol open
+python tools/vrctl.py --token $TOKEN hooks poll -p com.sandboxol.indiegame.bedwar
+python tools/vrctl.py --token $TOKEN hooks uninstall -p com.sandboxol.indiegame.bedwar --handle 1
+python tools/vrctl.py --token $TOKEN patch save mypatch '@mypatch.json'
+python tools/vrctl.py --token $TOKEN patch apply --name mypatch --dry-run
+python tools/vrctl.py --token $TOKEN patch apply --name mypatch
+python tools/vrctl.py --token $TOKEN patch revert mypatch
+python tools/vrctl.py --token $TOKEN script save wait-10s '@script.json'
+python tools/vrctl.py --token $TOKEN script run wait-10s
+python tools/vrctl.py --token $TOKEN trigger save heartbeat '@trigger.json'
+python tools/vrctl.py --token $TOKEN trigger list
+python tools/vrctl.py --token $TOKEN obs metrics
+python tools/vrctl.py --token $TOKEN obs events --limit 20
+python tools/vrctl.py --token $TOKEN guests users
+python tools/vrctl.py --token $TOKEN guests create-user 10
+python tools/vrctl.py --token $TOKEN guests clone com.sandboxol.indiegame.bedwar --to 10
+python tools/vrctl.py --token $TOKEN guests launch com.sandboxol.indiegame.bedwar --user 10
+python tools/vrctl.py --token $TOKEN guests stop com.sandboxol.indiegame.bedwar --user 10
 ```
 
 The token may alternatively be set via `VR_TOKEN` or stored in `~/.vrctl-token`.
@@ -139,14 +170,30 @@ summarized; tokens and large buffers are redacted).
 | `guests.list` | `userId?` | `host`, `virtualRoot`, `externalVirtualRoot`, `guests[]` (see below), `processes[]` |
 | `guests.get` | `package`, `userId?` | one guest object |
 | `guests.processes` | `package?`, `userId?` | `processes[]`, `count` |
+| `guests.launch` | `package`, `userId?` | **mutation** – starts the guest (waits briefly for its heartbeat), returns `launched`, `running`, `pids[]`, `processes[]` |
+| `guests.stop` | `package`, `userId?`, `process?` | **mutation** – stops the guest (BlackBox stop + SIGKILL of leftover same-UID guest processes), returns `stopped`, `killedPids[]`, `remaining` |
+| `guests.clearData` | `package`, `userId?`, `scope?` (`all`/`data`/`external`/`cache`) | **mutation** – clears data (refused while the guest runs), returns `cleared[]`, `bytesFreed` |
+| `guests.users` | – | virtual users / instance slots: `id`, `status`, `name`, `createTime`, `current`, `guestCount`, `dataRoot`, `externalRoot` |
+| `guests.createUser` | `userId` (1–999) | **mutation** – creates an instance slot (`created`, `existed`, `id`, ...) |
+| `guests.deleteUser` | `userId` (≥ 1) | **mutation** – deletes an instance slot, its packages and data |
+| `guests.clone` | `package`, `toUserId`, `fromUserId?` (0) | **mutation** – installs an already-installed guest into another virtual user, returns `cloned`, `apkPath`, `dataRoot`, ... |
 | `proc.info` | `pid` | one process (live `/proc` cmdline) |
 | `proc.cmdline` | `pid` | `pid`, `cmdline` |
 | `proc.maps` | `pid`, `region?`, `perms?`, `offset?`, `limit?` (0 = uncapped) | full `/proc/<pid>/maps` entries |
 
 Guest object fields: `package`, `label`, `userId`, `uid`, `versionName`, `versionCode`, `apkPath`,
-`apkExists`, `dataRoot`, `dataRootExists`, `externalDataRoot`, `externalRoot`, `deDataRoot`,
-`virtualDataPath`, `virtualExternalDataPath`, `roots` (all scope roots), `processes[]`, `pids[]`,
-`running`, `state` (`running` / `stopped`).
+`apkExists`, `sourceDir`, `sourceDirExists`, `dataRoot`, `dataRootExists`, `externalDataRoot`,
+`externalRoot`, `deDataRoot`, `virtualDataPath`, `virtualExternalDataPath`, `roots` (all scope
+roots), `processes[]`, `pids[]`, `running`, `state` (`running` / `stopped`).
+
+**Multi-instance model.** Every virtual user (`/data/user/<userId>/…`) is an independent
+instance slot. User `0` is the default instance. `guests.clone` re-installs a guest's APK for
+another user: it looks for the APK in the virtual `data/app/<pkg>/base.apk` copy, the guest's
+package record (`sourceDir`) or the host package manager, then calls the BlackBox installer for
+the target user. Create the target user first (`guests.createUser`). Each instance has its own
+data root (`<virtualRoot>/data/user/<userId>/<pkg>`), external data root and processes; use
+`userId` on `fs.*`, `mem.*`, `hooks.*`, and `guests.*` calls to select it. Apps with split APKs
+are cloned from their base APK only.
 
 Process object fields: `pid`, `bpid` (guest-side pid), `buid`, `guestPackage`, `guestProcess`
 (e.g. `com.sandboxol.indiegame.bedwar:BlockmanGo`), `userId`, `cmdline`, `startedAt`,
@@ -235,6 +282,181 @@ Scan sessions live inside the guest process, keep at most 8 sessions per process
 lost if the process dies. `mem.scan` is CPU-bound in the guest process; pass `timeoutMs` for large
 scans (HTTP call timeout must be at least as large).
 
+### Native hooks (`hooks.*`)
+
+Hooks are installed by the in-process guest agent in the **target guest process** using Dobby
+entry instrumentation. Target selection is the same as `mem.*` (`pid`, or `package` + optional
+`process`). A hook counts calls at function entry and records the first four argument registers
+of the most recent call; it never changes arguments or return values. Hooks live only as long as
+the guest process (re-installing after a process restart is required), max 32 per process, and
+inspection/discovery works in read-only mode while `hooks.install`, `hooks.uninstall` and
+`hooks.clear` are rejected.
+
+| Method | Params | Result |
+|---|---|---|
+| `hooks.install` | target, `symbol` + `library?` (default `libc.so`) or raw `address`, `name?` | **mutation** – `installed`, `reused`, `handle` (1-based, used by all hook calls), `name`, `symbol`, `library`, `address` |
+| `hooks.list` | target | `hooks[]`, `count`, `maxHooks`, `totalHits` |
+| `hooks.poll` | target, `handle?` | `hooks[]` with live `hits`, `lastArgs` (hex), `lastArgsDec`, `lastHitMs` (monotonic ms), `address`, `alive`; `totalHits` |
+| `hooks.uninstall` | target, `handle` | **mutation** – `uninstalled`, `handle`, `name`, `symbol` |
+| `hooks.clear` | target | **mutation** – `cleared` (uninstalls every hook in the process) |
+
+Example: `hooks.install {"package":"com.example.game","symbol":"open","library":"libc.so"}`
+returns `handle: 1`; `hooks.poll` then shows `hits > 0`, `lastArgs[0]` = path pointer, etc.
+`library` must be a library loaded in the guest process (e.g. `libc.so`, `libart.so`, or the
+game's own `.so`).
+
+### Patch plugins (`patch.*`)
+
+Patches are named JSON documents in `<debugDir>/patches/<name>.json`:
+
+```json
+{
+  "name": "tune-config",
+  "description": "example",
+  "guest": "com.example.game",
+  "ops": [
+    {"type": "fsWrite", "path": "files/config.json", "text": "{\"god\":true}"},
+    {"type": "fsDelete", "path": "files/old.dat"},
+    {"type": "memWrite", "address": "0x7f0000000000", "value": "0a000000", "guard": "64000000",
+     "package": "com.example.game", "process": ""}
+  ]
+}
+```
+
+Ops:
+
+- `memWrite` – guarded, verified memory write through `mem.write` (so it also needs
+  `allowMemoryWrite=true` and readOnly off). Requires `address`, hex `value` (or `data`) and hex
+  `guard` of the same length; target via `pid` or `package`/`process` (falls back to the patch's
+  `guest`).
+- `fsWrite` – write UTF-8 `text` or Base64 `data` to a guest file (`target` or `path` +
+  `package`/`scope`/`userId`). The previous content is backed up (files ≤ 2 MiB) for revert.
+- `fsDelete` – delete a guest file or directory (`recursive?`); files ≤ 2 MiB are backed up,
+  directory deletions are not revertible.
+
+| Method | Params | Result |
+|---|---|---|
+| `patch.list` | – | `patches[]` (`name`, `description`, `guest`, `opCount`, `applied`, ...), `count` |
+| `patch.get` | `name` | `patch` document and applied `state?` |
+| `patch.save` | `name`, `ops[]`, `description?`, `guest?`, `userId?`, `overwrite?` | **mutation** – validates and stores a patch (max 64 ops) |
+| `patch.delete` | `name` | **mutation** – deletes the patch and its state (does not revert) |
+| `patch.apply` | `name` (or inline `ops[]`), `dryRun?`, `guest?`, `userId?` | **mutation** (unless `dryRun`) – applies ops in order; on failure earlier ops are recorded in state; `dryRun` only validates and reads current values |
+| `patch.revert` | `name` | **mutation** – reverts recorded ops in reverse order, returns `ok`, `complete`, `results[]`; state is removed when everything reverted |
+| `patch.status` | `name?` | applied state(s): `applied`, `state`/`applied[]` |
+
+Applied writes are recorded in `<name>.state.json` (with original bytes for fs ops and `before`
+bytes for memory ops). Applying the same patch again appends to the state so a single revert
+unwinds all applications in reverse order. Memory reverts need the original process to still be
+alive.
+
+### Scripts (`script.*`)
+
+Scripts are JSON documents in `<debugDir>/scripts/<name>.json`:
+
+```json
+{
+  "steps": [
+    {"op": "call", "method": "guests.get", "params": {"package": "com.example.game"}, "save": "g"},
+    {"op": "log", "message": "state={{g.state}}"},
+    {"op": "if", "left": "{{g.running}}", "cmp": "eq", "right": "true",
+     "then": [{"op": "log", "message": "running on {{g.pids.0}}"}],
+     "else": [{"op": "sleep", "ms": 500}]},
+    {"op": "loop", "count": 3, "intervalMs": 100, "steps": [{"op": "log", "message": "tick"}]}
+  ]
+}
+```
+
+Step ops: `call` (`method`, `params?`, `save?`, `allowFail?`), `set` (`name`, `value`), `log`
+(`message`), `sleep` (`ms`, ≤ 60 s per step), `if` (`left`, `cmp`, `right`, `then[]`, `else[]`),
+`loop` (`count?` or `while?` + `maxIterations?`, `intervalMs?`, `steps[]`), `fail` (`message`).
+Conditions: `eq`, `ne`, `gt`, `lt`, `ge`, `le`, `contains`, `startsWith`, `endsWith`, `exists`,
+`truthy`. Strings may embed `{{name}}` or `{{name.path.to.value}}` (array indexes allowed); a
+string that is exactly one expression keeps the variable's type.
+
+Every `call` is dispatched through the same gated control dispatcher, so read-only mode and
+memory-write switches apply to each step. Scripts may not call `config.set`, `script.run`,
+`script.save`, `script.delete`, mutating `trigger.*` methods, or `obs.events.clear`.
+
+| Method | Params | Result |
+|---|---|---|
+| `script.list` | – | `scripts[]` (`name`, `description`, `stepCount`, `updatedAt`, ...), `count` |
+| `script.get` | `name` | script document |
+| `script.save` | `name`, `steps[]`, `description?`, `overwrite?` | **mutation** – validates and stores |
+| `script.delete` | `name` | **mutation** |
+| `script.run` | `name` or inline `steps[]`, `vars?`, `dryRun?`, `full?`, `timeoutMs?` (default 120 s, max 300 s), `maxSteps?` (default 500, hard 5000) | `runId`, `ok`, `error`, `elapsedMs`, `stepsExecuted`, `steps[]` (per-step log), `vars` (large values truncated unless `full`) |
+| `script.runs` | `limit?` (≤ 50) | recent run summaries (newest last) |
+
+`dryRun: true` does not execute `call` steps; it records the method and substituted params.
+`script.run` itself is allowed in read-only mode; only the individual mutating steps fail.
+
+### Triggers (`trigger.*`)
+
+Trigger definitions live in `<debugDir>/triggers/<name>.json` and are evaluated by a background
+engine thread (`vr-trigger-engine`, ~500 ms tick) that runs while the control server is started.
+Triggers fire actions on a worker thread; each action is a script run with extra variables
+`{{trigger}}`, `{{guest}}`, `{{package}}`, `{{process}}` and `{{event.*}}` (condition payload).
+
+```json
+{
+  "guest": "com.example.game",
+  "enabled": true,
+  "cooldownMs": 0,
+  "oneShot": false,
+  "maxRuns": 0,
+  "when": {"type": "interval", "everyMs": 5000},
+  "action": {"steps": [{"op": "log", "message": "{{trigger}} fired: {{event.type}}"}]}
+}
+```
+
+Condition types (`when.type`):
+
+| Type | Fields | Fires when |
+|---|---|---|
+| `interval` | `everyMs` (≥ 100) | every `everyMs` while the engine runs |
+| `procStart` | guest, `process?` | a matching guest process appears |
+| `procStop` | guest, `process?` | a matching guest process disappears |
+| `pathExists` | `path` or `target{package,userId,scope,path}` | the path transitions from missing to existing |
+| `fileChange` | `path` or `target{...}` | existence/size/mtime of the path changes |
+| `memValue` | `address`, `type?` (`byte`/`word`/`dword`/`qword`/`float`/`double`), `value?` + `cmp?` (`eq` default), `process?`, `retrigger?` | without `value`: the bytes change; with `value`: the comparison goes false → true (or every tick with `retrigger=true`); reads via the guest agent every tick |
+| `hookHit` | `handle?`, `process?` | the process's hook hit counter (total or one handle) increases; compare with `hooks.install` |
+
+`action` is `{"script": "name"}` or `{"steps": [...]}` (inline script steps); optional `vars`
+object seeds script variables. A trigger has `cooldownMs`, `oneShot`, `maxRuns` (0 = unlimited).
+Process-based baselines, `memValue` comparisons and `hookHit` counters initialize on the first
+observation, so the first tick only records a baseline.
+
+| Method | Params | Result |
+|---|---|---|
+| `trigger.list` | – | `engineRunning`, `triggers[]` (`name`, `enabled`, `guest`, `process`, `whenType`, `runs`, `lastFiredAt`, `lastRunAt`, `lastOk`, `lastError`), `count` |
+| `trigger.get` | `name` | brief fields + `def`, `lastResult` |
+| `trigger.save` | `name`, `when`, `action`, `guest?`, `userId?`, `process?`, `enabled?`, `cooldownMs?`, `oneShot?`, `maxRuns?`, `vars?`, `overwrite?` | **mutation** – validates and stores |
+| `trigger.delete` | `name` | **mutation** |
+| `trigger.enable` | `name`, `enabled?` (default true) | **mutation** – enable/disable and reset runtime state |
+| `trigger.reset` | `name` | **mutation** – clears baselines, counters and `runs` |
+| `trigger.runs` | `name?`, `limit?` (≤ 100) | recent action runs (`time`, `trigger`, `guest`, `ok`, `error`, `elapsedMs`, `runId`, `steps`) |
+
+### Observability (`obs.*`)
+
+- `obs.events` `{limit? (≤ 1000), type?, guest?, since? (epoch ms)}` → newest matching events
+  from `<debugDir>/vr-events.log` (`file`, `total`, `returned`, `events[]` with `time`, `type`,
+  `guest`, `message` and extra fields). Event types include `rpc`, `script.save`, `script.run`,
+  `script.log`, `trigger.save`, `trigger.fired`, `trigger.error`, `hook.install`,
+  `hook.uninstall`, `hook.clear`, `patch.save`, `patch.apply`, `patch.revert`, `patch.error`,
+  `guest.launch`, `guest.stop`, `guest.clearData`, `guest.createUser`, `guest.deleteUser`,
+  `guest.clone`. The log rotates at 2 MiB (`vr-events.log.1`) and a bounded in-memory ring
+  (500 events) is kept as fallback. `rpc` events are not emitted for `obs.*`, `log.*`, `ping`
+  and `capabilities`.
+- `obs.events.clear` → **mutation** – deletes the event file and clears the ring.
+- `obs.metrics` → `time`, `uptimeMs`, `pid`, `threads`, `rssKb`, `vmSizeKb`, `procThreads`,
+  `counters{}` (e.g. `rpc.calls`, `rpc.errors`, `rpc.readOnlyRejected`, `scripts.runs`,
+  `scripts.errors`, `triggers.fired`, `triggers.errors`, `hooks.installed`,
+  `hooks.uninstalled`, `guests.launched`, `guests.stopped`, `guests.clearedData`,
+  `guests.usersCreated`, `guests.usersDeleted`, `guests.cloned`), `guestProcesses`,
+  `guestsRunning`, `readOnly`, `allowMemoryWrite`, `controlEnabled`, `triggerEngineRunning`,
+  `eventRingSize`, `eventsFile`, `eventsFileBytes`.
+- `obs.guest` `{package?}` → running guest processes with `/proc/<pid>/status` fields (`rssKb`,
+  `vmSizeKb`, `threads`, `state`) and `heartbeatAgeMs`.
+
 ### Audit log (`log.*`)
 
 - `log.tail` `{limit?}` → newline-delimited JSON entries (`time`, `method`, `summary`, `ok`,
@@ -257,6 +479,12 @@ scans (HTTP call timeout must be at least as large).
 | `mem.scan` matches | 1 000 000 default, 5 000 000 hard cap |
 | `mem.maps` page size | ≤ 5000 |
 | guest memory timeout | 10 s (maps/read/session), 60–120 s (scan/refine), 300 s cap |
+| `hooks.*` | 32 hooks per guest process, hook timeout 10 s (60 s cap) |
+| `patch.*` | 64 ops per patch, fs backup ≤ 2 MiB per file, patch file ≤ 512 KiB |
+| `script.*` | 500 steps default / 5000 hard, nesting depth 8 (validation) / 12 (run), timeout 120 s default / 300 s max, `sleep` ≤ 60 s per step, 50 recent runs, script file ≤ 512 KiB |
+| `trigger.*` | engine tick 500 ms, `everyMs` ≥ 100, ≤ 100 recent action runs, condition mailbox timeout 2.5 s |
+| `obs.*` | 1000 events per call, 2 MiB event log rotation, 500-event ring |
+| guest management | `userId` 1–999 for virtual users, launch timeout 20 s, stop wait up to ~1 s after signalling |
 
 ## 5. Security notes
 
@@ -269,3 +497,16 @@ scans (HTTP call timeout must be at least as large).
   guest's virtual roots; traversal and escaping symlinks are rejected.
 - `fs.pull`, `fs.zipExport`, `fs.transfer*` stage data inside the host app's private storage
   (`<files>/vr-debug/transfers`); delete transfers when done.
+- Scripts cannot escalate privileges: `config.set`, recursive `script.run`, mutating
+  `trigger.*` and `obs.events.clear` are rejected inside step `call`s, and every other step call
+  still passes the read-only and memory-write gates. Triggers run actions through the same
+  path. Neither scripts nor triggers can enable writes by themselves.
+- Native hooks are process-local and instrumentation-only (counting + register snapshots);
+  installing a hook on a hot function slows the guest down slightly. `hooks.*` mutating calls
+  are blocked in read-only mode.
+- Patch state files (including backed-up file contents and `before` memory bytes) are stored in
+  `<files>/vr-debug/patches`; delete the patch or revert it to remove them. `patch.delete` does
+  not revert an applied patch.
+- `guests.clearData`, `guests.deleteUser` and `guests.clone` mutate guest storage through the
+  same virtual-root confinement as BlackBox; `guests.clearData` refuses to run while the guest
+  has live processes. `guests.deleteUser` refuses user `0`.

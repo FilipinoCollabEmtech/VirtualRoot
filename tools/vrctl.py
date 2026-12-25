@@ -167,8 +167,48 @@ def cmd_capabilities(client, args):
 
 
 def cmd_guests(client, args):
-    res = client.call("guests.list", {"userId": args.user} if args.user is not None else {})
-    emit(res, args.json)
+    sub = getattr(args, "guests_cmd", None)
+    user = getattr(args, "user", None)
+    if sub in (None, "list"):
+        res = client.call("guests.list", {"userId": user} if user is not None else {})
+        emit(res, args.json)
+        return
+    if sub == "launch":
+        p = {"package": args.package}
+        if user is not None:
+            p["userId"] = user
+        emit(client.call("guests.launch", p, timeout=40), args.json)
+        return
+    if sub == "stop":
+        p = {"package": args.package}
+        if user is not None:
+            p["userId"] = user
+        if args.process:
+            p["process"] = args.process
+        emit(client.call("guests.stop", p, timeout=40), args.json)
+        return
+    if sub == "clear-data":
+        p = {"package": args.package, "scope": args.scope}
+        if user is not None:
+            p["userId"] = user
+        emit(client.call("guests.clearData", p, timeout=60), args.json)
+        return
+    if sub == "users":
+        emit(client.call("guests.users"), args.json)
+        return
+    if sub == "create-user":
+        emit(client.call("guests.createUser", {"userId": args.user_id}), args.json)
+        return
+    if sub == "delete-user":
+        emit(client.call("guests.deleteUser", {"userId": args.user_id}), args.json)
+        return
+    if sub == "clone":
+        p = {"package": args.package, "toUserId": args.to}
+        if args.from_user is not None:
+            p["fromUserId"] = args.from_user
+        emit(client.call("guests.clone", p, timeout=180), args.json)
+        return
+    raise RpcError(-1, "unknown guests subcommand: %s" % sub)
 
 
 def cmd_guest(client, args):
@@ -602,6 +642,208 @@ def cmd_log(client, args):
     emit(client.call("log.tail", {"limit": args.limit}), args.json)
 
 
+def load_json_arg(value):
+    if value is None:
+        raise RpcError(-32602, "JSON argument is required")
+    text = value
+    if value.startswith("@"):
+        with open(value[1:], "r", encoding="utf-8") as f:
+            text = f.read()
+    try:
+        return json.loads(text)
+    except Exception as e:
+        raise RpcError(-32602, "invalid JSON: %s" % e)
+
+
+def cmd_hooks(client, args):
+    sub = args.hooks_cmd
+    p = target_params(args)
+    if getattr(args, "timeout", None):
+        p["timeoutMs"] = args.timeout
+    if sub == "list":
+        emit(client.call("hooks.list", p), args.json)
+        return
+    if sub == "poll":
+        if args.handle:
+            p["handle"] = args.handle
+        emit(client.call("hooks.poll", p), args.json)
+        return
+    if sub == "install":
+        if args.symbol:
+            p["symbol"] = args.symbol
+        if args.library:
+            p["library"] = args.library
+        if args.name:
+            p["name"] = args.name
+        if args.address:
+            p["address"] = args.address
+        if not args.symbol and not args.address:
+            raise RpcError(-32602, "hooks install requires --symbol (or --address)")
+        emit(client.call("hooks.install", p), args.json)
+        return
+    if sub == "uninstall":
+        if args.handle is None:
+            raise RpcError(-32602, "hooks uninstall requires --handle")
+        p["handle"] = args.handle
+        emit(client.call("hooks.uninstall", p), args.json)
+        return
+    if sub == "clear":
+        emit(client.call("hooks.clear", p), args.json)
+        return
+
+
+def cmd_patch(client, args):
+    sub = args.patch_cmd
+    if sub == "list":
+        emit(client.call("patch.list"), args.json)
+        return
+    if sub == "status":
+        p = {}
+        if args.name:
+            p["name"] = args.name
+        emit(client.call("patch.status", p), args.json)
+        return
+    if sub == "get":
+        emit(client.call("patch.get", {"name": args.name}), args.json)
+        return
+    if sub == "delete":
+        emit(client.call("patch.delete", {"name": args.name}), args.json)
+        return
+    if sub == "save":
+        doc = load_json_arg(args.doc)
+        if not isinstance(doc, dict):
+            raise RpcError(-32602, "patch document must be a JSON object")
+        doc = dict(doc)
+        doc["name"] = args.name
+        if args.description is not None:
+            doc["description"] = args.description
+        if args.guest:
+            doc["guest"] = args.guest
+        emit(client.call("patch.save", doc), args.json)
+        return
+    if sub == "apply":
+        p = {"dryRun": bool(args.dry_run)}
+        if args.name:
+            p["name"] = args.name
+        if args.guest:
+            p["guest"] = args.guest
+        if args.user is not None:
+            p["userId"] = args.user
+        if args.ops:
+            ops = load_json_arg(args.ops)
+            if isinstance(ops, dict):
+                ops = ops.get("ops")
+            p["ops"] = ops
+        if not args.name and not args.ops:
+            raise RpcError(-32602, "patch apply requires a name or --ops '@file.json'")
+        emit(client.call("patch.apply", p, timeout=args.timeout), args.json)
+        return
+    if sub == "revert":
+        emit(client.call("patch.revert", {"name": args.name}, timeout=args.timeout), args.json)
+        return
+
+
+def cmd_script(client, args):
+    sub = args.script_cmd
+    if sub == "list":
+        emit(client.call("script.list"), args.json)
+        return
+    if sub == "get":
+        emit(client.call("script.get", {"name": args.name}), args.json)
+        return
+    if sub == "runs":
+        emit(client.call("script.runs", {"limit": args.limit}), args.json)
+        return
+    if sub == "delete":
+        emit(client.call("script.delete", {"name": args.name}), args.json)
+        return
+    if sub == "save":
+        doc = load_json_arg(args.doc)
+        if not isinstance(doc, dict):
+            raise RpcError(-32602, "script document must be a JSON object")
+        doc = dict(doc)
+        doc["name"] = args.name
+        if args.description is not None:
+            doc["description"] = args.description
+        emit(client.call("script.save", doc), args.json)
+        return
+    if sub == "run":
+        p = {"dryRun": bool(args.dry_run), "full": bool(args.full)}
+        if args.name:
+            p["name"] = args.name
+        if args.steps:
+            p["steps"] = load_json_arg(args.steps)
+        if args.vars:
+            p["vars"] = load_json_arg(args.vars)
+        if args.timeout:
+            p["timeoutMs"] = args.timeout
+        if args.max_steps:
+            p["maxSteps"] = args.max_steps
+        if not args.name and not args.steps:
+            raise RpcError(-32602, "script run requires a name or --steps '@file.json'")
+        emit(client.call("script.run", p, timeout=(args.timeout or 120000) / 1000.0 + 15), args.json)
+        return
+
+
+def cmd_trigger(client, args):
+    sub = args.trigger_cmd
+    if sub == "list":
+        emit(client.call("trigger.list"), args.json)
+        return
+    if sub == "get":
+        emit(client.call("trigger.get", {"name": args.name}), args.json)
+        return
+    if sub == "delete":
+        emit(client.call("trigger.delete", {"name": args.name}), args.json)
+        return
+    if sub == "runs":
+        p = {"limit": args.limit}
+        if args.name:
+            p["name"] = args.name
+        emit(client.call("trigger.runs", p), args.json)
+        return
+    if sub == "reset":
+        emit(client.call("trigger.reset", {"name": args.name}), args.json)
+        return
+    if sub in ("enable", "disable"):
+        emit(client.call("trigger.enable", {"name": args.name, "enabled": sub == "enable"}), args.json)
+        return
+    if sub == "save":
+        doc = load_json_arg(args.doc)
+        if not isinstance(doc, dict):
+            raise RpcError(-32602, "trigger document must be a JSON object")
+        doc = dict(doc)
+        doc["name"] = args.name
+        emit(client.call("trigger.save", doc), args.json)
+        return
+
+
+def cmd_obs(client, args):
+    sub = args.obs_cmd
+    if sub == "events":
+        p = {"limit": args.limit}
+        if args.type:
+            p["type"] = args.type
+        if args.guest:
+            p["guest"] = args.guest
+        if args.since:
+            p["since"] = args.since
+        emit(client.call("obs.events", p), args.json)
+        return
+    if sub == "metrics":
+        emit(client.call("obs.metrics"), args.json)
+        return
+    if sub == "guest":
+        p = {}
+        if args.package:
+            p["package"] = args.package
+        emit(client.call("obs.guest", p), args.json)
+        return
+    if sub == "clear":
+        emit(client.call("obs.events.clear"), args.json)
+        return
+
+
 def cmd_rpc(client, args):
     params = json.loads(args.params) if args.params else {}
     res = client.call(args.method, params, timeout=args.timeout)
@@ -623,9 +865,35 @@ def build_parser():
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_capabilities)
 
-    sp = sub.add_parser("guests", help="list installed guests")
+    sp = sub.add_parser("guests", help="list or manage guests (launch/stop/clear-data/users/clone)")
     sp.add_argument("--user", type=int, default=None)
-    sp.set_defaults(func=cmd_guests)
+    gsub = sp.add_subparsers(dest="guests_cmd")
+
+    def add_guest_user(x):
+        x.add_argument("--user", type=int, default=argparse.SUPPRESS)
+
+    x = gsub.add_parser("list", help="list installed guests (default)")
+    add_guest_user(x)
+    x.set_defaults(func=cmd_guests)
+    x = gsub.add_parser("launch", help="launch a guest")
+    x.add_argument("package"); add_guest_user(x); x.set_defaults(func=cmd_guests)
+    x = gsub.add_parser("stop", help="stop all processes of a guest")
+    x.add_argument("package"); x.add_argument("--process", default=None)
+    add_guest_user(x); x.set_defaults(func=cmd_guests)
+    x = gsub.add_parser("clear-data", help="clear guest data (scope: all, data, external, cache)")
+    x.add_argument("package"); x.add_argument("--scope", default="all", choices=["all", "data", "external", "cache"])
+    add_guest_user(x); x.set_defaults(func=cmd_guests)
+    x = gsub.add_parser("users", help="list virtual users (instances)")
+    x.set_defaults(func=cmd_guests)
+    x = gsub.add_parser("create-user", help="create a virtual user (instance slot)")
+    x.add_argument("user_id", type=int); x.set_defaults(func=cmd_guests)
+    x = gsub.add_parser("delete-user", help="delete a virtual user and its apps/data")
+    x.add_argument("user_id", type=int); x.set_defaults(func=cmd_guests)
+    x = gsub.add_parser("clone", help="install an existing guest into another virtual user")
+    x.add_argument("package"); x.add_argument("--to", type=int, required=True)
+    x.add_argument("--from", dest="from_user", type=int, default=None)
+    x.set_defaults(func=cmd_guests)
+    sp.set_defaults(func=cmd_guests, guests_cmd=None)
 
     sp = sub.add_parser("guest", help="show one guest")
     sp.add_argument("package")
@@ -722,6 +990,76 @@ def build_parser():
     x.add_argument("--expect", required=True, help="expected hex bytes"); x.add_argument("--length", type=int, default=4)
     x.add_argument("--wait-timeout", type=int, default=10000); x.add_argument("--interval", type=int, default=100)
     x.set_defaults(func=cmd_mem)
+
+    # hooks
+    sp = sub.add_parser("hooks", help="native function entry hooks (Dobby, per guest process)")
+    hsub = sp.add_subparsers(dest="hooks_cmd", required=True)
+
+    def add_hook_target(x):
+        x.add_argument("--pid", type=int, default=None)
+        x.add_argument("--package", "-p", default=None)
+        x.add_argument("--process", default=None)
+        x.add_argument("--timeout", type=int, default=None, help="guest timeout in milliseconds")
+
+    x = hsub.add_parser("list"); add_hook_target(x); x.set_defaults(func=cmd_hooks)
+    x = hsub.add_parser("poll"); add_hook_target(x); x.add_argument("--handle", type=int, default=None); x.set_defaults(func=cmd_hooks)
+    x = hsub.add_parser("install"); add_hook_target(x)
+    x.add_argument("--symbol"); x.add_argument("--library", default=None, help="default libc.so")
+    x.add_argument("--name", default=None); x.add_argument("--address", default=None)
+    x.set_defaults(func=cmd_hooks)
+    x = hsub.add_parser("uninstall"); add_hook_target(x); x.add_argument("--handle", type=int, required=True); x.set_defaults(func=cmd_hooks)
+    x = hsub.add_parser("clear"); add_hook_target(x); x.set_defaults(func=cmd_hooks)
+
+    # patch
+    sp = sub.add_parser("patch", help="guarded patch plugins (memWrite, fsWrite, fsDelete)")
+    psub = sp.add_subparsers(dest="patch_cmd", required=True)
+    psub.add_parser("list").set_defaults(func=cmd_patch)
+    x = psub.add_parser("status"); x.add_argument("--name", default=None); x.set_defaults(func=cmd_patch)
+    x = psub.add_parser("get"); x.add_argument("name"); x.set_defaults(func=cmd_patch)
+    x = psub.add_parser("delete"); x.add_argument("name"); x.set_defaults(func=cmd_patch)
+    x = psub.add_parser("save"); x.add_argument("name"); x.add_argument("doc", help="JSON document or @file.json")
+    x.add_argument("--description", default=None); x.add_argument("--guest", default=None); x.set_defaults(func=cmd_patch)
+    x = psub.add_parser("apply"); x.add_argument("--name", default=None); x.add_argument("--ops", default=None, help="inline ops JSON or @file.json")
+    x.add_argument("--guest", default=None); x.add_argument("--user", type=int, default=None)
+    x.add_argument("--dry-run", action="store_true"); x.add_argument("--timeout", type=float, default=60.0); x.set_defaults(func=cmd_patch)
+    x = psub.add_parser("revert"); x.add_argument("name"); x.add_argument("--timeout", type=float, default=60.0); x.set_defaults(func=cmd_patch)
+
+    # script
+    sp = sub.add_parser("script", help="host-side automation scripts")
+    ssub = sp.add_subparsers(dest="script_cmd", required=True)
+    ssub.add_parser("list").set_defaults(func=cmd_script)
+    x = ssub.add_parser("get"); x.add_argument("name"); x.set_defaults(func=cmd_script)
+    x = ssub.add_parser("delete"); x.add_argument("name"); x.set_defaults(func=cmd_script)
+    x = ssub.add_parser("runs"); x.add_argument("--limit", type=int, default=20); x.set_defaults(func=cmd_script)
+    x = ssub.add_parser("save"); x.add_argument("name"); x.add_argument("doc", help="JSON document or @file.json")
+    x.add_argument("--description", default=None); x.set_defaults(func=cmd_script)
+    x = ssub.add_parser("run"); x.add_argument("name", nargs="?", default=None)
+    x.add_argument("--steps", default=None, help="inline steps JSON or @file.json")
+    x.add_argument("--vars", default=None, help="JSON object with initial variables")
+    x.add_argument("--dry-run", action="store_true"); x.add_argument("--full", action="store_true")
+    x.add_argument("--timeout", type=int, default=None, help="timeout in milliseconds")
+    x.add_argument("--max-steps", type=int, default=None); x.set_defaults(func=cmd_script)
+
+    # trigger
+    sp = sub.add_parser("trigger", help="automation triggers")
+    tsub = sp.add_subparsers(dest="trigger_cmd", required=True)
+    tsub.add_parser("list").set_defaults(func=cmd_trigger)
+    x = tsub.add_parser("get"); x.add_argument("name"); x.set_defaults(func=cmd_trigger)
+    x = tsub.add_parser("delete"); x.add_argument("name"); x.set_defaults(func=cmd_trigger)
+    x = tsub.add_parser("reset"); x.add_argument("name"); x.set_defaults(func=cmd_trigger)
+    x = tsub.add_parser("enable"); x.add_argument("name"); x.set_defaults(func=cmd_trigger)
+    x = tsub.add_parser("disable"); x.add_argument("name"); x.set_defaults(func=cmd_trigger)
+    x = tsub.add_parser("runs"); x.add_argument("name", nargs="?", default=None); x.add_argument("--limit", type=int, default=20); x.set_defaults(func=cmd_trigger)
+    x = tsub.add_parser("save"); x.add_argument("name"); x.add_argument("doc", help="JSON document or @file.json"); x.set_defaults(func=cmd_trigger)
+
+    # obs
+    sp = sub.add_parser("obs", help="observability: events, metrics, guest snapshots")
+    osub = sp.add_subparsers(dest="obs_cmd", required=True)
+    x = osub.add_parser("events"); x.add_argument("--limit", type=int, default=50); x.add_argument("--type", default=None)
+    x.add_argument("--guest", default=None); x.add_argument("--since", type=int, default=None); x.set_defaults(func=cmd_obs)
+    osub.add_parser("metrics").set_defaults(func=cmd_obs)
+    x = osub.add_parser("guest"); x.add_argument("--package", "-p", default=None); x.set_defaults(func=cmd_obs)
+    osub.add_parser("clear").set_defaults(func=cmd_obs)
 
     # config
     sp = sub.add_parser("config", help="get or change control API configuration")

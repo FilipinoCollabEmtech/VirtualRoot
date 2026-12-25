@@ -22,8 +22,17 @@ spoofing:
   `/sdcard/…`, `/sdcard/Android/data/<pkg>/…`).
 - **Memory API (read-first)** – maps, chunked reads, value scans (int/float/double/string/hex),
   refine, paginated sessions, and guarded + verified writes behind explicit switches.
+- **Native hooks & patch plugins** – Dobby entry hooks on any native symbol per guest process
+  (hit counters + last-argument snapshots) and named patches (`memWrite`, `fsWrite`, `fsDelete`)
+  with validation, backups, dry-run and one-call revert.
+- **Scripting, triggers & observability** – host-side JSON step scripts (`call`, `set`, `log`,
+  `sleep`, `if`, `loop`, `fail`), persisted triggers (`interval`, `procStart`, `procStop`,
+  `pathExists`, `fileChange`, `memValue`, `hookHit`) running scripts/actions, NDJSON event stream,
+  counters and guest metrics.
+- **Guest management & multi-instance** – launch/stop/clear-data, virtual users (instance slots)
+  and cloning an installed guest into another instance.
 - **CLI shim** – `python tools/vrctl.py` (no `run-as` needed): `adb forward tcp:8765 tcp:8765`,
-  then `vrctl.py --token <token> capabilities|guests|processes|fs|mem|config|log`.
+  then `vrctl.py --token <token> capabilities|guests|processes|fs|mem|hooks|patch|script|trigger|obs|config|log`.
 
 The old fake-root spoofing (uid 0 / fake `su` / libc hooks) was removed because it broke WebView
 and other components that refuse to run in privileged processes. The server is managed from the

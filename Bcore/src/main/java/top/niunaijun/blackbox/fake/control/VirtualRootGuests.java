@@ -112,6 +112,9 @@ public final class VirtualRootGuests {
             put(g, "versionCode", pi.versionCode);
             put(g, "apkPath", safePath(BEnvironment.getBaseApkDir(pkg)));
             put(g, "apkExists", BEnvironment.getBaseApkDir(pkg).isFile());
+            String sourceDir = ai != null && ai.sourceDir != null ? ai.sourceDir : "";
+            put(g, "sourceDir", sourceDir);
+            put(g, "sourceDirExists", !sourceDir.isEmpty() && new File(sourceDir).isFile());
             put(g, "dataRoot", safePath(BEnvironment.getDataDir(pkg, userId)));
             put(g, "dataRootExists", BEnvironment.getDataDir(pkg, userId).isDirectory());
             put(g, "externalDataRoot", safePath(BEnvironment.getExternalDataDir(pkg, userId)));

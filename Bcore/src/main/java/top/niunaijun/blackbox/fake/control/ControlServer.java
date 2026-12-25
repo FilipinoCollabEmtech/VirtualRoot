@@ -167,6 +167,10 @@ public final class ControlServer {
     }
 
     private static void stopListenersLocked() {
+        try {
+            VirtualRootTriggers.stopEngine();
+        } catch (Throwable ignored) {
+        }
         if (sServerSocket != null) {
             try {
                 sServerSocket.close();
@@ -193,6 +197,10 @@ public final class ControlServer {
         }
         if (config.socketEnabled) {
             startSocketLocked(config);
+        }
+        try {
+            VirtualRootTriggers.startEngine();
+        } catch (Throwable ignored) {
         }
     }
 

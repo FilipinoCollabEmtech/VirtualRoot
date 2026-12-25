@@ -51,6 +51,20 @@ public class NativeCore {
     );
 
     /**
+     * Installs a Dobby entry hook on {@code address} (when &gt; 0) or on {@code symbol} resolved in
+     * {@code library} (default {@code libc.so}).
+     *
+     * @return 1-based hook handle (&gt; 0, reused when the target is already hooked), 0 when the
+     * symbol could not be resolved, -1 when the hook table is full, -2 when instrumentation failed.
+     */
+    public static native int hookNative(long address, String symbol, String library);
+
+    public static native boolean hookNativeUninstall(int handle);
+
+    /** Returns {@code {hits, arg0, arg1, arg2, arg3, lastHitMs, targetAddress}} or null. */
+    public static native long[] hookNativeStats(int handle);
+
+    /**
      * Reads {@code length} bytes of this process' own address space at {@code addr} into
      * {@code buffer[offset..]}. Backed by {@code process_vm_readv(getpid(), ...)}.
      *

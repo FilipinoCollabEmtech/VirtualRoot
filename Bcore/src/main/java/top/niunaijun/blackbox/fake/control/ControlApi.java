@@ -44,6 +44,13 @@ public final class ControlApi {
             "guests.list",
             "guests.get",
             "guests.processes",
+            "guests.launch",
+            "guests.stop",
+            "guests.clearData",
+            "guests.users",
+            "guests.createUser",
+            "guests.deleteUser",
+            "guests.clone",
             "proc.info",
             "proc.cmdline",
             "proc.maps",
@@ -71,6 +78,35 @@ public final class ControlApi {
             "mem.session",
             "mem.close",
             "mem.write",
+            "hooks.install",
+            "hooks.uninstall",
+            "hooks.list",
+            "hooks.poll",
+            "hooks.clear",
+            "patch.list",
+            "patch.get",
+            "patch.save",
+            "patch.delete",
+            "patch.apply",
+            "patch.revert",
+            "patch.status",
+            "script.list",
+            "script.get",
+            "script.save",
+            "script.delete",
+            "script.run",
+            "script.runs",
+            "trigger.list",
+            "trigger.get",
+            "trigger.save",
+            "trigger.delete",
+            "trigger.enable",
+            "trigger.reset",
+            "trigger.runs",
+            "obs.events",
+            "obs.metrics",
+            "obs.guest",
+            "obs.events.clear",
             "log.tail",
             "log.clear",
     };
@@ -79,7 +115,14 @@ public final class ControlApi {
     private static final Set<String> READ_ONLY_BLOCKED = new LinkedHashSet<String>(Arrays.asList(
             "fs.write", "fs.mkdir", "fs.rename", "fs.delete", "fs.push",
             "fs.zipImport", "fs.transferWrite", "fs.transferDelete",
-            "mem.write"
+            "mem.write",
+            "guests.launch", "guests.stop", "guests.clearData",
+            "guests.createUser", "guests.deleteUser", "guests.clone",
+            "hooks.install", "hooks.uninstall", "hooks.clear",
+            "patch.save", "patch.delete", "patch.apply", "patch.revert",
+            "script.save", "script.delete",
+            "trigger.save", "trigger.delete", "trigger.enable", "trigger.reset",
+            "obs.events.clear"
     ));
 
     /** Methods that mutate memory; require {@link ControlConfig#allowMemoryWrite} even when not read-only. */
@@ -108,20 +151,50 @@ public final class ControlApi {
         if (method == null || method.isEmpty()) {
             return errorResponse(id, ControlException.INVALID_REQUEST, "method is required");
         }
+        VirtualRootEvents.inc("rpc.calls");
         try {
             JSONObject result = dispatch(method, params);
-            ControlLog.record(method, summarize(method, params), true, null, remote,
-                    System.currentTimeMillis() - started);
+            long elapsed = System.currentTimeMillis() - started;
+            ControlLog.record(method, summarize(method, params), true, null, remote, elapsed);
+            recordRpcEvent(method, params, true, "", elapsed);
             return successResponse(id, result);
         } catch (ControlException e) {
+            long elapsed = System.currentTimeMillis() - started;
             ControlLog.record(method, summarize(method, params), false,
-                    e.code + " " + e.getMessage(), remote, System.currentTimeMillis() - started);
+                    e.code + " " + e.getMessage(), remote, elapsed);
+            VirtualRootEvents.inc("rpc.errors");
+            if (e.code == ControlException.READ_ONLY) {
+                VirtualRootEvents.inc("rpc.readOnlyRejected");
+            }
+            recordRpcEvent(method, params, false, e.code + " " + e.getMessage(), elapsed);
             return errorResponse(id, e.code, e.getMessage());
         } catch (Throwable t) {
+            long elapsed = System.currentTimeMillis() - started;
             ControlLog.record(method, summarize(method, params), false,
-                    String.valueOf(t), remote, System.currentTimeMillis() - started);
+                    String.valueOf(t), remote, elapsed);
+            VirtualRootEvents.inc("rpc.errors");
+            recordRpcEvent(method, params, false, t.getClass().getSimpleName() + ": " + t.getMessage(), elapsed);
             return errorResponse(id, ControlException.INTERNAL_ERROR,
                     t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+    }
+
+    private static void recordRpcEvent(String method, JSONObject params, boolean ok, String error, long elapsedMs) {
+        try {
+            if (method == null || method.isEmpty() || method.startsWith("obs.") || method.startsWith("log.")
+                    || "ping".equals(method) || "capabilities".equals(method)) {
+                return;
+            }
+            String guest = params == null ? "" : params.optString("package", params.optString("guest", ""));
+            JSONObject extra = new JSONObject();
+            put(extra, "method", method);
+            put(extra, "ok", ok);
+            put(extra, "elapsedMs", elapsedMs);
+            if (!ok && error != null && !error.isEmpty()) {
+                put(extra, "error", error.length() > 300 ? error.substring(0, 300) + "..." : error);
+            }
+            VirtualRootEvents.record("rpc", guest, method + (ok ? " ok " : " failed: " + error + " ") + elapsedMs + "ms", extra);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -157,6 +230,27 @@ public final class ControlApi {
         if ("guests.processes".equals(method) || "proc.list".equals(method)) {
             return VirtualRootGuests.processes(params);
         }
+        if ("guests.launch".equals(method)) {
+            return VirtualRootGuestManager.launch(params);
+        }
+        if ("guests.stop".equals(method)) {
+            return VirtualRootGuestManager.stop(params);
+        }
+        if ("guests.clearData".equals(method)) {
+            return VirtualRootGuestManager.clearData(params);
+        }
+        if ("guests.users".equals(method)) {
+            return VirtualRootGuestManager.users(params);
+        }
+        if ("guests.createUser".equals(method)) {
+            return VirtualRootGuestManager.createUser(params);
+        }
+        if ("guests.deleteUser".equals(method)) {
+            return VirtualRootGuestManager.deleteUser(params);
+        }
+        if ("guests.clone".equals(method)) {
+            return VirtualRootGuestManager.clone(params);
+        }
         if ("proc.info".equals(method)) {
             return VirtualRootGuests.processInfo(params.optInt("pid", -1));
         }
@@ -178,6 +272,21 @@ public final class ControlApi {
         }
         if (method.startsWith("mem.")) {
             return memDispatch(method, params, config);
+        }
+        if (method.startsWith("hooks.")) {
+            return hooksDispatch(method, params);
+        }
+        if (method.startsWith("patch.")) {
+            return VirtualRootPatches.handle(method, params);
+        }
+        if (method.startsWith("script.")) {
+            return VirtualRootScripts.handle(method, params);
+        }
+        if (method.startsWith("trigger.")) {
+            return VirtualRootTriggers.handle(method, params);
+        }
+        if (method.startsWith("obs.")) {
+            return VirtualRootEvents.handle(method, params);
         }
         if ("log.tail".equals(method)) {
             int limit = params.optInt("limit", 100);
@@ -235,9 +344,23 @@ public final class ControlApi {
         put(features, "memoryWrite", memWrite);
         put(features, "memoryDump", false);
         put(features, "snapshotRestore", false);
-        put(features, "plugins", false);
-        put(features, "scripting", false);
-        put(features, "triggers", false);
+        put(features, "plugins", true);
+        put(features, "hooks", true);
+        put(features, "nativeHooks", true);
+        put(features, "patches", true);
+        put(features, "scripting", true);
+        put(features, "triggers", true);
+        put(features, "observability", true);
+        put(features, "eventStream", true);
+        put(features, "metrics", true);
+        put(features, "guestManagement", true);
+        put(features, "guestLaunch", true);
+        put(features, "guestStop", true);
+        put(features, "guestClearData", true);
+        put(features, "multiInstance", true);
+        put(features, "hooksMutable", !config.readOnly);
+        put(features, "patchesMutable", !config.readOnly);
+        put(features, "triggerEngineRunning", VirtualRootTriggers.isEngineRunning());
         put(features, "auditLog", true);
         put(features, "socketTransport", config.socketEnabled);
         put(features, "httpTransport", config.enabled);
@@ -278,6 +401,11 @@ public final class ControlApi {
                 : ControlConfig.getConfigFile().getAbsolutePath());
         put(layout, "transfersDir", ControlConfig.getTransfersDir() == null ? ""
                 : ControlConfig.getTransfersDir().getAbsolutePath());
+        File debugDir = VirtualRootDebugMailbox.getDebugDir();
+        put(layout, "patchesDir", debugDir == null ? "" : new File(debugDir, "patches").getAbsolutePath());
+        put(layout, "scriptsDir", debugDir == null ? "" : new File(debugDir, "scripts").getAbsolutePath());
+        put(layout, "triggersDir", debugDir == null ? "" : new File(debugDir, "triggers").getAbsolutePath());
+        put(layout, "eventsLog", debugDir == null ? "" : new File(debugDir, "vr-events.log").getAbsolutePath());
         put(o, "layout", layout);
 
         JSONArray methods = new JSONArray();
@@ -501,7 +629,88 @@ public final class ControlApi {
         return out;
     }
 
-    private static int targetPid(JSONObject params) throws ControlException {
+    // ---------------------------------------------------------------------------------------
+    // Hooks (forwarded to the in-process guest agent, Dobby instrumentation)
+    // ---------------------------------------------------------------------------------------
+
+    private static JSONObject hooksDispatch(String method, JSONObject params) throws ControlException {
+        String action;
+        if ("hooks.install".equals(method)) {
+            action = "hook_install";
+        } else if ("hooks.uninstall".equals(method)) {
+            action = "hook_uninstall";
+        } else if ("hooks.list".equals(method)) {
+            action = "hook_list";
+        } else if ("hooks.poll".equals(method)) {
+            action = "hook_poll";
+        } else if ("hooks.clear".equals(method)) {
+            action = "hook_clear";
+        } else {
+            throw new ControlException(ControlException.METHOD_NOT_FOUND, "unknown method: " + method);
+        }
+        int pid = targetPid(params);
+        JSONObject guestParams = new JSONObject();
+        try {
+            guestParams.put("action", action);
+            java.util.Iterator<String> keys = params.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                if ("timeoutMs".equals(key)) {
+                    continue;
+                }
+                guestParams.put(key, params.opt(key));
+            }
+        } catch (Throwable ignored) {
+        }
+        long timeout = params.optLong("timeoutMs", 10000L);
+        timeout = Math.max(500L, Math.min(timeout, 60000L));
+        JSONObject response = VirtualRootDebugMailbox.call(pid, action, guestParams, timeout);
+        if (response == null) {
+            throw new ControlException(ControlException.GUEST_UNAVAILABLE,
+                    "no response from guest process " + pid + " (is it running? does it have the debug agent?)");
+        }
+        String error = response.optString("error", "");
+        if (error != null && !error.isEmpty()) {
+            throw new ControlException(ControlException.GUEST_ERROR, error);
+        }
+        JSONObject out = new JSONObject();
+        try {
+            java.util.Iterator<String> keys = response.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                if ("nonce".equals(key) || "kind".equals(key) || "protocol".equals(key)) {
+                    continue;
+                }
+                out.put(key, response.opt(key));
+            }
+        } catch (Throwable ignored) {
+        }
+        put(out, "method", method);
+        String guest = guestOf(params);
+        if ("hooks.install".equals(method)) {
+            VirtualRootEvents.inc("hooks.installed");
+            VirtualRootEvents.record("hook.install", guest, "installed hook " + out.optString("name", "")
+                    + " (" + out.optString("symbol", "") + " in " + out.optString("library", "") + ") pid "
+                    + out.optInt("pid", pid) + " handle " + out.optInt("handle", -1));
+        } else if ("hooks.uninstall".equals(method)) {
+            VirtualRootEvents.inc("hooks.uninstalled");
+            VirtualRootEvents.record("hook.uninstall", guest, "uninstalled hook " + out.optString("name", "")
+                    + " pid " + out.optInt("pid", pid) + " handle " + out.optInt("handle", -1));
+        } else if ("hooks.clear".equals(method)) {
+            VirtualRootEvents.record("hook.clear", guest, "cleared " + out.optInt("cleared", 0)
+                    + " hooks pid " + out.optInt("pid", pid));
+        }
+        return out;
+    }
+
+    private static String guestOf(JSONObject params) {
+        if (params == null) {
+            return "";
+        }
+        return params.optString("package", params.optString("guest", ""));
+    }
+
+    public static int targetPid(JSONObject params) throws ControlException {
         int pid = params.optInt("pid", -1);
         if (pid > 0) {
             return pid;

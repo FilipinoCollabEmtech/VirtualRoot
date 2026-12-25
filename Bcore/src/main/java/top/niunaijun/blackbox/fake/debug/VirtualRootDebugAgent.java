@@ -314,7 +314,8 @@ public final class VirtualRootDebugAgent {
     private static void dispatch(final File dir, final JSONObject request) {
         try {
             String action = request.optString("action", "");
-            String threadName = action.startsWith("mem_") ? "vr-mem-" + action : "vr-debug-answer";
+            String threadName = action.startsWith("mem_") ? "vr-mem-" + action
+                    : (action.startsWith("hook_") ? "vr-hook-" + action : "vr-debug-answer");
             Thread worker = new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -349,6 +350,15 @@ public final class VirtualRootDebugAgent {
                 response.put("userId", currentUserId());
             } else if (action != null && action.startsWith("mem_")) {
                 response = VirtualRootMemory.handle(action, params);
+                response.put("nonce", nonce);
+                response.put("kind", "response");
+                response.put("protocol", VirtualRootDebug.PROTOCOL_VERSION);
+                response.put("timestamp", System.currentTimeMillis());
+                response.put("guestPackage", currentPackage());
+                response.put("guestProcess", currentProcessName());
+                response.put("userId", currentUserId());
+            } else if (action != null && action.startsWith("hook_")) {
+                response = VirtualRootHooks.handle(action, params);
                 response.put("nonce", nonce);
                 response.put("kind", "response");
                 response.put("protocol", VirtualRootDebug.PROTOCOL_VERSION);

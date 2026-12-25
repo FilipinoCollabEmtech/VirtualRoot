@@ -20,6 +20,8 @@
 #include <unistd.h>
 #include <errno.h>
 #include <stdint.h>
+#include <time.h>
+#include "Dobby/dobby.h"
 #include "Utils/HexDump.h"
 #include "Utils/VirtualSpoof.h"
 #include "Utils/LinkerReservationHook.h"
@@ -286,8 +288,170 @@ jint writeMemory(JNIEnv *env, jclass clazz, jlong addr, jbyteArray data, jint of
     return (jint) n;
 }
 
+// ---------------------------------------------------------------------------------------
+// Dynamic native instrumentation hooks (Dobby) used by the VirtualRoot "hooks" API.
+// Each slot records a call counter and the first four argument registers at function entry.
+// ---------------------------------------------------------------------------------------
+
+#define VR_MAX_HOOKS 32
+
+struct VrNativeHookSlot {
+    void *target;
+    volatile uint64_t hits;
+    volatile uint64_t lastArgs[4];
+    volatile uint64_t lastHitMs;
+};
+
+static VrNativeHookSlot gVrHookSlots[VR_MAX_HOOKS];
+
+static uint64_t vrMonotonicMs() {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return (uint64_t) ts.tv_sec * 1000ULL + (uint64_t) ts.tv_nsec / 1000000ULL;
+}
+
+static void vrNativeHookCallback(RegisterContext *ctx, const HookEntryInfo *info) {
+    void *addr = info != nullptr ? info->target_address : nullptr;
+    if (addr == nullptr || ctx == nullptr) {
+        return;
+    }
+    int slot = -1;
+    for (int i = 0; i < VR_MAX_HOOKS; i++) {
+        if (__atomic_load_n(&gVrHookSlots[i].target, __ATOMIC_ACQUIRE) == addr) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        return;
+    }
+    __atomic_fetch_add(&gVrHookSlots[slot].hits, 1, __ATOMIC_RELAXED);
+    uint64_t a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+#if defined(__aarch64__)
+    a0 = ctx->general.regs.x0;
+    a1 = ctx->general.regs.x1;
+    a2 = ctx->general.regs.x2;
+    a3 = ctx->general.regs.x3;
+#elif defined(__arm__)
+    a0 = ctx->general.regs.r0;
+    a1 = ctx->general.regs.r1;
+    a2 = ctx->general.regs.r2;
+    a3 = ctx->general.regs.r3;
+#elif defined(__x86_64__) || defined(_M_X64)
+    a0 = ctx->general.regs.rdi;
+    a1 = ctx->general.regs.rsi;
+    a2 = ctx->general.regs.rdx;
+    a3 = ctx->general.regs.rcx;
+#endif
+    gVrHookSlots[slot].lastArgs[0] = a0;
+    gVrHookSlots[slot].lastArgs[1] = a1;
+    gVrHookSlots[slot].lastArgs[2] = a2;
+    gVrHookSlots[slot].lastArgs[3] = a3;
+    gVrHookSlots[slot].lastHitMs = vrMonotonicMs();
+}
+
+jint hookNative(JNIEnv *env, jclass clazz, jlong address, jstring symbol, jstring library) {
+    (void) clazz;
+    void *target = nullptr;
+    if (address > 0) {
+        target = (void *) (uintptr_t) address;
+    } else if (symbol != nullptr) {
+        const char *sym = env->GetStringUTFChars(symbol, nullptr);
+        const char *lib = nullptr;
+        if (library != nullptr) {
+            lib = env->GetStringUTFChars(library, nullptr);
+        }
+        if (sym != nullptr && sym[0] != '\0') {
+            const char *image = (lib != nullptr && lib[0] != '\0') ? lib : "libc.so";
+            target = DobbySymbolResolver(image, sym);
+        }
+        if (sym != nullptr) {
+            env->ReleaseStringUTFChars(symbol, sym);
+        }
+        if (lib != nullptr) {
+            env->ReleaseStringUTFChars(library, lib);
+        }
+    }
+    if (target == nullptr) {
+        return 0;
+    }
+    for (int i = 0; i < VR_MAX_HOOKS; i++) {
+        if (__atomic_load_n(&gVrHookSlots[i].target, __ATOMIC_ACQUIRE) == target) {
+            return i + 1;
+        }
+    }
+    int slot = -1;
+    for (int i = 0; i < VR_MAX_HOOKS; i++) {
+        if (__atomic_load_n(&gVrHookSlots[i].target, __ATOMIC_ACQUIRE) == nullptr) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        return -1;
+    }
+    __atomic_store_n(&gVrHookSlots[slot].hits, 0, __ATOMIC_RELAXED);
+    for (int i = 0; i < 4; i++) {
+        gVrHookSlots[slot].lastArgs[i] = 0;
+    }
+    __atomic_store_n(&gVrHookSlots[slot].lastHitMs, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&gVrHookSlots[slot].target, target, __ATOMIC_RELEASE);
+    int result = DobbyInstrument(target, vrNativeHookCallback);
+    if (result != 0) {
+        __atomic_store_n(&gVrHookSlots[slot].target, (void *) nullptr, __ATOMIC_RELEASE);
+        return -2;
+    }
+    return slot + 1;
+}
+
+jboolean hookNativeUninstall(JNIEnv *env, jclass clazz, jint handle) {
+    (void) env;
+    (void) clazz;
+    int slot = handle - 1;
+    if (slot < 0 || slot >= VR_MAX_HOOKS) {
+        return JNI_FALSE;
+    }
+    void *target = __atomic_exchange_n(&gVrHookSlots[slot].target, (void *) nullptr, __ATOMIC_ACQ_REL);
+    if (target == nullptr) {
+        return JNI_FALSE;
+    }
+    DobbyDestroy(target);
+    return JNI_TRUE;
+}
+
+jlongArray hookNativeStats(JNIEnv *env, jclass clazz, jint handle) {
+    (void) clazz;
+    int slot = handle - 1;
+    if (slot < 0 || slot >= VR_MAX_HOOKS) {
+        return nullptr;
+    }
+    void *target = __atomic_load_n(&gVrHookSlots[slot].target, __ATOMIC_ACQUIRE);
+    if (target == nullptr) {
+        return nullptr;
+    }
+    jlong values[7];
+    values[0] = (jlong) __atomic_load_n(&gVrHookSlots[slot].hits, __ATOMIC_RELAXED);
+    values[1] = (jlong) gVrHookSlots[slot].lastArgs[0];
+    values[2] = (jlong) gVrHookSlots[slot].lastArgs[1];
+    values[3] = (jlong) gVrHookSlots[slot].lastArgs[2];
+    values[4] = (jlong) gVrHookSlots[slot].lastArgs[3];
+    values[5] = (jlong) __atomic_load_n(&gVrHookSlots[slot].lastHitMs, __ATOMIC_RELAXED);
+    values[6] = (jlong) (uintptr_t) target;
+    jlongArray out = env->NewLongArray(7);
+    if (out == nullptr) {
+        return nullptr;
+    }
+    env->SetLongArrayRegion(out, 0, 7, values);
+    return out;
+}
+
 static JNINativeMethod gMethods[] = {
         {"disableHiddenApi", "()Z",                               (void *) disableHiddenApi},
+        {"hookNative", "(JLjava/lang/String;Ljava/lang/String;)I", (void *) hookNative},
+        {"hookNativeUninstall", "(I)Z",                           (void *) hookNativeUninstall},
+        {"hookNativeStats", "(I)[J",                              (void *) hookNativeStats},
         {"readMemory", "(J[BII)I",                                (void *) readMemory},
         {"writeMemory", "(J[BII)I",                               (void *) writeMemory},
         {"disableResourceLoading", "()Z",                         (void *) disableResourceLoading},
