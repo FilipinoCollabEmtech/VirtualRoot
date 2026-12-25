@@ -851,7 +851,7 @@ public final class VirtualRootPatches {
         return p;
     }
 
-    private static JSONObject copyParams(JSONObject src) {
+    private static JSONObject copyParams(JSONObject src) throws ControlException {
         try {
             return new JSONObject(src.toString());
         } catch (Throwable t) {
