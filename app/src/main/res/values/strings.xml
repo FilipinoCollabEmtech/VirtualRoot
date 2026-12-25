@@ -80,6 +80,8 @@
     <string name="enable_xposed">Enable Xposed Framework</string>
     <string name="hider">Hide</string>
     <string name="hide_root">Hide Root</string>
+    <string name="fake_root_title">Fake Root (Experimental)</string>
+    <string name="fake_root_summary">In guest apps, report uid 0, spoof su/root properties and grant permissions. Restart guest apps to apply.</string>
     <string name="hide_xposed">Hide Xposed</string>
     <string name="userRemark">User Remark</string>
     <string name="done">Done</string>

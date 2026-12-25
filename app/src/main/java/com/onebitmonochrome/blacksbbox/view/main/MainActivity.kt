@@ -852,7 +852,7 @@ class MainActivity : LoadingActivity() {
         try {
             when (item.itemId) {
                 R.id.main_setting -> {
-                    SettingActivity.start(this)
+                    SettingActivity.start(this, currentUser)
                 }
                 R.id.fake_location -> {
                     

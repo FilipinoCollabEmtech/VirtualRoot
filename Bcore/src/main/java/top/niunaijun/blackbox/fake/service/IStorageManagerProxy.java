@@ -53,7 +53,8 @@ public class IStorageManagerProxy extends BinderInvocationStub {
                 args[1] = BlackBoxCore.getHostPkg();
             }
             if (args != null && args.length >= 4) {
-                args[3] = BUserHandle.getUserId(android.os.Process.myUid());
+                int hostUserId = BlackBoxCore.getHostUserId();
+                args[3] = hostUserId > 0 ? hostUserId : BUserHandle.getUserId(BlackBoxCore.getHostUid());
             }
             return method.invoke(who, args);
         }

@@ -1,4 +1,5 @@
 #include <sys/system_properties.h>
+#include <atomic>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -21,10 +22,21 @@ static std::string g_device = "oriole";
 static std::string g_product = "oriole";
 static std::string g_fingerprint = "google/oriole/oriole:12/SP1A.210812.015/7679548:user/release-keys";
 static std::string g_serial = "1A2B3C4D5E6F";
+static std::atomic<bool> g_fake_root_prop_enabled(false);
 
 static int copy_spoofed_value(const std::string &source, char *value) {
     strcpy(value, source.c_str());
     return static_cast<int>(source.size());
+}
+
+static int copy_spoofed_literal(const char *source, char *value) {
+    strcpy(value, source);
+    return static_cast<int>(strlen(source));
+}
+
+void setFakeRootPropertySpoof(bool enabled) {
+    g_fake_root_prop_enabled.store(enabled, std::memory_order_relaxed);
+    LOGD("[spoof] fake root property spoof %s", enabled ? "enabled" : "disabled");
 }
 
 void setDeviceSpoofValues(
@@ -48,6 +60,41 @@ void setDeviceSpoofValues(
 
 
 int my_system_property_get(const char *name, char *value) {
+    if (g_fake_root_prop_enabled.load(std::memory_order_relaxed) && name != nullptr
+            && value != nullptr) {
+        if (strcmp(name, "ro.debuggable") == 0) {
+            return copy_spoofed_literal("1", value);
+        }
+        if (strcmp(name, "ro.secure") == 0) {
+            return copy_spoofed_literal("0", value);
+        }
+        if (strcmp(name, "ro.build.tags") == 0) {
+            return copy_spoofed_literal("test-keys", value);
+        }
+        if (strcmp(name, "ro.build.type") == 0) {
+            return copy_spoofed_literal("userdebug", value);
+        }
+        if (strcmp(name, "ro.adb.secure") == 0) {
+            return copy_spoofed_literal("0", value);
+        }
+        if (strcmp(name, "service.adb.root") == 0) {
+            return copy_spoofed_literal("1", value);
+        }
+        if (strcmp(name, "ro.boot.selinux") == 0
+                || strcmp(name, "ro.boot.androidboot.selinux") == 0
+                || strcmp(name, "ro.build.selinux") == 0) {
+            return copy_spoofed_literal("0", value);
+        }
+        if (strcmp(name, "ro.boot.verifiedbootstate") == 0) {
+            return copy_spoofed_literal("orange", value);
+        }
+        if (strcmp(name, "ro.boot.flash.locked") == 0) {
+            return copy_spoofed_literal("0", value);
+        }
+        if (strcmp(name, "ro.boot.veritymode") == 0) {
+            return copy_spoofed_literal("disabled", value);
+        }
+    }
     std::lock_guard<std::mutex> lock(g_spoof_mutex);
     if (strcmp(name, "ro.product.model") == 0) {
         return copy_spoofed_value(g_model, value);

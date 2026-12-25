@@ -18,6 +18,12 @@
                 app:title="@string/hide_root" />
 
         <SwitchPreferenceCompat
+                app:key="fake_root"
+                app:title="@string/fake_root_title"
+                app:summary="@string/fake_root_summary"
+                app:defaultValue="true" />
+
+        <SwitchPreferenceCompat
                 app:key="daemon_enable"
                 app:title="@string/daemon_enable"
                 app:summary="@string/daemon_enable_summary" />

@@ -14,6 +14,7 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreferenceCompat
 import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.fake.root.FakeRootManager
 import com.onebitmonochrome.blacksbbox.R
 import com.onebitmonochrome.blacksbbox.app.AppFreezeManager
 import com.onebitmonochrome.blacksbbox.app.AppManager
@@ -72,6 +73,7 @@ class SettingFragment : PreferenceFragmentCompat() {
 
         initHostSigningFallback()
         initInstantFreezeButton()
+        initFakeRoot()
 
         if (Build.VERSION.SDK_INT >= 34) {
             val vpnPref = findPreference<SwitchPreferenceCompat>("use_vpn_network")
@@ -230,6 +232,18 @@ class SettingFragment : PreferenceFragmentCompat() {
 
             // Cancel immediate enabling; we'll apply it if the user confirms.
             false
+        }
+    }
+
+    private fun initFakeRoot() {
+        val pref = findPreference<SwitchPreferenceCompat>("fake_root") ?: return
+        val userId = activity?.intent?.getIntExtra("userID", 0) ?: 0
+        pref.isChecked = FakeRootManager.isEnabledForUser(userId)
+        pref.setOnPreferenceChangeListener { _, newValue ->
+            val enabled = (newValue == true)
+            FakeRootManager.setEnabledForUser(userId, enabled)
+            toast(R.string.restart_module)
+            true
         }
     }
 

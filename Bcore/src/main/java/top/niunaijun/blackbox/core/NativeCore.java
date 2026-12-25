@@ -50,6 +50,15 @@ public class NativeCore {
             String serial
     );
 
+    /**
+     * Enables or disables fake-root spoofing for the current process. When enabled, libc
+     * identity/path hooks and the root property spoof become active and child processes created
+     * through {@code Runtime.exec}/{@code ProcessBuilder} are rewritten so fake {@code su}
+     * invocations work. {@code helperScriptPath} is the shell helper installed by
+     * {@code FakeSuInstaller}.
+     */
+    public static native void setFakeRootEnabled(boolean enabled, String helperScriptPath);
+
 
     @Keep
     public static int getCallingUid(int origCallingUid) {
@@ -62,7 +71,13 @@ public class NativeCore {
                 return origCallingUid;
 
             if (origCallingUid == BlackBoxCore.getHostUid()) {
-                
+                // Fake root: the guest process sees itself (Binder.getCallingUid with no remote
+                // transaction, or a call from a sibling guest process) as uid 0. Real calls from
+                // system_server / other system UIDs are left untouched.
+                if (top.niunaijun.blackbox.fake.root.FakeRootManager.isEnabled()) {
+                    return 0;
+                }
+
                 String appPackageName = BlackBoxCore.getAppPackageName();
                 if (appPackageName != null && appPackageName.equals("com.google.android.gms")){
                     

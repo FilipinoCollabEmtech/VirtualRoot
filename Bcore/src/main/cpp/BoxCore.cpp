@@ -13,6 +13,7 @@
 #include <Hook/BinderHook.h>
 #include <Hook/DexFileHook.h>
 #include <Hook/RuntimeHook.h>
+#include <Hook/FakeRootHook.h>
 #include "Utils/HexDump.h"
 #include "Utils/VirtualSpoof.h"
 #include "Utils/LinkerReservationHook.h"
@@ -80,6 +81,7 @@ void nativeHook(JNIEnv *env) {
 
     BinderHook::init(env);
     DexFileHook::init(env);
+    FakeRootHook::init(env);
 }
 
 void hideXposed(JNIEnv *env, jclass clazz) {
@@ -183,8 +185,22 @@ void setDeviceSpoof(JNIEnv *env, jclass clazz,
     if (serial) env->ReleaseStringUTFChars(serial, c_serial);
 }
 
+void setFakeRootEnabled(JNIEnv *env, jclass clazz, jboolean enabled, jstring helperScriptPath) {
+    std::string path;
+    if (helperScriptPath != nullptr) {
+        const char *c_path = env->GetStringUTFChars(helperScriptPath, nullptr);
+        if (c_path != nullptr) {
+            path = c_path;
+            env->ReleaseStringUTFChars(helperScriptPath, c_path);
+        }
+    }
+    FakeRootHook::init(env);
+    FakeRootHook::setEnabled(enabled == JNI_TRUE, path);
+}
+
 static JNINativeMethod gMethods[] = {
         {"disableHiddenApi", "()Z",                               (void *) disableHiddenApi},
+        {"setFakeRootEnabled", "(ZLjava/lang/String;)V",          (void *) setFakeRootEnabled},
         {"disableResourceLoading", "()Z",                         (void *) disableResourceLoading},
         {"enableChromiumLinkerReservationCompatibility", "(Ljava/lang/String;)V", (void *) enableChromiumLinkerReservationCompatibility},
         {"hideXposed", "()V",                                     (void *) hideXposed},

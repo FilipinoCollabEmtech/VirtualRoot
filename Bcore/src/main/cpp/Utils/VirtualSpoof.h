@@ -8,3 +8,9 @@ void setDeviceSpoofValues(
         const char *product,
         const char *fingerprint,
         const char *serial);
+
+/**
+ * Enables or disables fake-root __system_property_get spoofing for the current process.
+ * Implemented in VirtualSpoof.cpp.
+ */
+void setFakeRootPropertySpoof(bool enabled);

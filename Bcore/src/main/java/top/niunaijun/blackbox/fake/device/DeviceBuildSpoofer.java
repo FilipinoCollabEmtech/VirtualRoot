@@ -27,7 +27,7 @@ public final class DeviceBuildSpoofer {
         setStaticStringField("SERIAL", profile.serial);
     }
 
-    private static void setStaticStringField(String fieldName, String value) {
+    public static void setStaticStringField(String fieldName, String value) {
         if (TextUtils.isEmpty(value)) {
             return;
         }

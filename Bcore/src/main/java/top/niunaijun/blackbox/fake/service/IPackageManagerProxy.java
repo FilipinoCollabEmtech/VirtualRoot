@@ -32,6 +32,8 @@ import top.niunaijun.blackbox.fake.FakeCore;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
+import top.niunaijun.blackbox.fake.root.FakeRootManager;
+import top.niunaijun.blackbox.fake.root.FakeRootPackages;
 import top.niunaijun.blackbox.fake.service.base.PkgMethodProxy;
 import top.niunaijun.blackbox.fake.service.base.ValueMethodProxy;
 import top.niunaijun.blackbox.media.BlackBoxMediaContract;
@@ -345,6 +347,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             String packageName = (String) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
 
+            if (FakeRootManager.isEnabled() && FakeRootPackages.isFakeRootPackage(packageName)) {
+                return FakeRootPackages.createPackageInfo(packageName, flags);
+            }
+
             // Samsung Health SaSDK should not detect the host Samsung Account package unless the
             // explicit per-app fallback toggle is enabled.
             if (shouldHideHostSamsungAccountForSamsungHealth(packageName)) {
@@ -371,7 +377,8 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                 if (packageInfo.requestedPermissions != null && packageInfo.requestedPermissionsFlags != null) {
                     for (int i = 0; i < packageInfo.requestedPermissions.length; i++) {
                         String perm = packageInfo.requestedPermissions[i];
-                        if (perm != null && (perm.equals(android.Manifest.permission.RECORD_AUDIO)
+                        if (perm != null && (FakeRootManager.isEnabled()
+                                || perm.equals(android.Manifest.permission.RECORD_AUDIO)
                                 || perm.equals("android.permission.FOREGROUND_SERVICE_MICROPHONE")
                                 || perm.equals(android.Manifest.permission.MODIFY_AUDIO_SETTINGS)
                                 || perm.equals(android.Manifest.permission.CAPTURE_AUDIO_OUTPUT))) {
@@ -468,6 +475,9 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             if (packageName == null) {
                 return method.invoke(who, args);
             }
+            if (FakeRootManager.isEnabled() && FakeRootPackages.isFakeRootPackage(packageName)) {
+                return FakeRootPackages.getFakeUid(packageName);
+            }
 
             int userId = BActivityThread.getUserId();
             if (BlackBoxCore.get().isInstalled(packageName, userId)) {
@@ -563,6 +573,9 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             int flags = MethodParameterUtils.toInt(args[0]);
             List<ApplicationInfo> installedApplications = BlackBoxCore.getBPackageManager().getInstalledApplications(flags, BlackBoxCore.getUserId());
+            if (FakeRootManager.isEnabled()) {
+                installedApplications = FakeRootPackages.appendApplications(installedApplications);
+            }
             return ParceledListSliceCompat.create(installedApplications);
         }
     }
@@ -574,6 +587,9 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             int flags = MethodParameterUtils.toInt(args[0]);
             List<PackageInfo> installedPackages = BlackBoxCore.getBPackageManager().getInstalledPackages(flags, BlackBoxCore.getUserId());
+            if (FakeRootManager.isEnabled()) {
+                installedPackages = FakeRootPackages.appendPackages(installedPackages, flags);
+            }
             return ParceledListSliceCompat.create(installedPackages);
         }
     }
@@ -585,6 +601,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             String packageName = (String) args[0];
 
             int flags = MethodParameterUtils.toInt(args[1]);
+
+            if (FakeRootManager.isEnabled() && FakeRootPackages.isFakeRootPackage(packageName)) {
+                return FakeRootPackages.createApplicationInfo(packageName);
+            }
 
             if (shouldHideHostSamsungAccountForSamsungHealth(packageName)) {
                 return null;
@@ -760,8 +780,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String permission = (String) args[0];
             String packageName = (String) args[1];
-            
-            
+
+            if (FakeRootManager.isEnabled()) {
+                return PackageManager.PERMISSION_GRANTED;
+            }
+
             if (isAudioPermission(permission)) {
                 Slog.d(TAG, "SimpleAudioPermissionHook: Granting audio permission: " + permission + " to " + packageName);
                 return PackageManager.PERMISSION_GRANTED;
@@ -790,8 +813,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String permission = (String) args[0];
             String packageName = (String) args[1];
-            
-            
+
+            if (FakeRootManager.isEnabled()) {
+                return PackageManager.PERMISSION_GRANTED;
+            }
+
             if (isAudioPermission(permission)) {
                 Slog.d(TAG, "CheckSelfPermission: Granting audio permission: " + permission + " to " + packageName);
                 return PackageManager.PERMISSION_GRANTED;
@@ -810,6 +836,17 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             }
             
             
+            return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("checkUidPermission")
+    public static class CheckUidPermission extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (FakeRootManager.isEnabled()) {
+                return PackageManager.PERMISSION_GRANTED;
+            }
             return method.invoke(who, args);
         }
     }

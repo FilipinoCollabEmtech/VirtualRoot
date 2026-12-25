@@ -468,6 +468,7 @@ public class BActivityThread extends IBActivityThread.Stub {
         }
 
         NativeCore.init(Build.VERSION.SDK_INT);
+        top.niunaijun.blackbox.fake.root.FakeRootManager.applyToCurrentProcess(getUserId());
         if (applicationInfo.nativeLibraryDir != null
                 && new File(applicationInfo.nativeLibraryDir, "libchrome.so").isFile()) {
             NativeCore.enableChromiumLinkerReservationCompatibility(applicationInfo.nativeLibraryDir);
