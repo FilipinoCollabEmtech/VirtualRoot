@@ -59,27 +59,15 @@ public class SystemProviderStub extends ClassInvocationStub implements BContentP
         }
         
         String methodName = method.getName();
-        
-        
-        
+
+        // System providers run in the real system_server and validate that the calling package
+        // belongs to Binder.getCallingUid() (the host app's uid inside a guest process).
+        // Present the host package instead of the guest package for every provider operation,
+        // including call(), otherwise SettingsProvider/AppOps reject the request with
+        // "Package <guest> does not belong to <host uid>".
+        rewriteCallerIdentity(args);
+
         if ("call".equals(methodName)) {
-            
-            if (args != null) {
-                Class<?> attributionSourceClass = BRAttributionSource.getRealClass();
-                for (int i = 0; i < args.length; i++) {
-                    Object arg = args[i];
-                    
-                    if (arg != null && attributionSourceClass != null && 
-                            arg.getClass().getName().equals(attributionSourceClass.getName())) {
-                        int uid = BActivityThread.getUid();
-                        if (uid <= 0) {
-                            uid = BlackBoxCore.getHostUid();
-                        }
-                        String pkg = mAppPkg != null ? mAppPkg : BlackBoxCore.getHostPkg();
-                        ContextCompat.fixAttributionSourceState(arg, pkg, uid);
-                    }
-                }
-            }
             if (mSettingsProvider && isSecureAndroidIdRead(args)) {
                 Bundle result;
                 try {
@@ -93,47 +81,33 @@ public class SystemProviderStub extends ClassInvocationStub implements BContentP
             }
             return method.invoke(mBase, args);
         }
-        
-        
-        if (args != null && args.length > 0) {
-            Object arg = args[0];
-            if (arg instanceof String) {
-                String authority = (String) arg;
-                
-                if (!isSystemProviderAuthority(authority)) {
-                    args[0] = BlackBoxCore.getHostPkg();
-                }
-            } else if (arg != null) {
-                Class<?> attrSourceClass = BRAttributionSource.getRealClass();
-                
-                if (attrSourceClass != null && arg.getClass().getName().equals(attrSourceClass.getName())) {
-                    int uid = BActivityThread.getUid();
-                    if (uid <= 0) {
-                        uid = BlackBoxCore.getHostUid();
-                    }
-                    String pkg = mAppPkg != null ? mAppPkg : BlackBoxCore.getHostPkg();
-                    ContextCompat.fixAttributionSourceState(arg, pkg, uid);
-                }
-            }
-        }
         return method.invoke(mBase, args);
     }
 
-    private boolean isSystemProviderAuthority(String authority) {
-        if (authority == null) return false;
-        
-        return authority.equals("settings") || 
-               authority.equals("media") || 
-               authority.equals("downloads") || 
-               authority.equals("contacts") || 
-               authority.equals("call_log") || 
-               authority.equals("telephony") || 
-               authority.equals("calendar") || 
-               authority.equals("browser") || 
-               authority.equals("user_dictionary") || 
-               authority.equals("applications") ||
-               authority.startsWith("com.android.") ||
-               authority.startsWith("android.");
+    private void rewriteCallerIdentity(Object[] args) {
+        if (args == null || args.length == 0) {
+            return;
+        }
+        String hostPkg = BlackBoxCore.getHostPkg();
+        int hostUid = BlackBoxCore.getHostUid();
+        if (hostPkg == null || hostPkg.isEmpty()) {
+            return;
+        }
+        // Android 5-11: the first IContentProvider argument is the calling package string.
+        if (args[0] instanceof String) {
+            args[0] = hostPkg;
+        }
+        // Android 11+: an AttributionSource may be passed as well; keep its package and uid
+        // consistent with the real binder caller (the host app).
+        Class<?> attributionSourceClass = BRAttributionSource.getRealClass();
+        if (attributionSourceClass == null) {
+            return;
+        }
+        for (Object arg : args) {
+            if (arg != null && arg.getClass().getName().equals(attributionSourceClass.getName())) {
+                ContextCompat.fixAttributionSourceState(arg, hostPkg, hostUid);
+            }
+        }
     }
 
     private boolean isSecureAndroidIdRead(Object[] args) {
