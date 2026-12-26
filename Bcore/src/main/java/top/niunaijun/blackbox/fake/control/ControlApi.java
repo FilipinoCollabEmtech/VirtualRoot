@@ -717,12 +717,16 @@ public final class ControlApi {
         }
         String pkg = params.optString("package", "").trim();
         String proc = params.optString("process", "").trim();
+        int userId = params.has("userId") ? params.optInt("userId", -1) : -1;
         if (pkg.isEmpty()) {
             throw ControlException.invalid("pid (or package) is required");
         }
         JSONObject best = null;
         for (JSONObject p : VirtualRootGuests.runningProcesses()) {
             if (!pkg.equals(p.optString("guestPackage", ""))) {
+                continue;
+            }
+            if (userId >= 0 && p.optInt("userId", -1) != userId) {
                 continue;
             }
             String gp = p.optString("guestProcess", "");

@@ -170,8 +170,8 @@ summarized; tokens and large buffers are redacted).
 | `guests.list` | `userId?` | `host`, `virtualRoot`, `externalVirtualRoot`, `guests[]` (see below), `processes[]` |
 | `guests.get` | `package`, `userId?` | one guest object |
 | `guests.processes` | `package?`, `userId?` | `processes[]`, `count` |
-| `guests.launch` | `package`, `userId?` | **mutation** – starts the guest (waits briefly for its heartbeat), returns `launched`, `running`, `pids[]`, `processes[]` |
-| `guests.stop` | `package`, `userId?`, `process?` | **mutation** – stops the guest (BlackBox stop + SIGKILL of leftover same-UID guest processes), returns `stopped`, `killedPids[]`, `remaining` |
+| `guests.launch` | `package`, `userId?` | **mutation** - starts the guest (waits up to 8 s for its heartbeat), returns `launched`, `running`, `pids[]`, `processes[]` |
+| `guests.stop` | `package`, `userId?`, `process?` | **mutation** - stops the guest (BlackBox stop + SIGKILL of leftover same-UID guest processes, with a short settle window for late/respawning processes), returns `stopped`, `killedPids[]`, `remaining` |
 | `guests.clearData` | `package`, `userId?`, `scope?` (`all`/`data`/`external`/`cache`) | **mutation** – clears data (refused while the guest runs), returns `cleared[]`, `bytesFreed` |
 | `guests.users` | – | virtual users / instance slots: `id`, `status`, `name`, `createTime`, `current`, `guestCount`, `dataRoot`, `externalRoot` |
 | `guests.createUser` | `userId` (1–999) | **mutation** – creates an instance slot (`created`, `existed`, `id`, ...) |
@@ -250,7 +250,8 @@ Transfer names are `[A-Za-z0-9][A-Za-z0-9._-]{0,79}` without `..`; transfers are
 
 Memory requests are executed **inside the target guest process** by the in-process debug agent
 (driven through the file mailbox) so no root or ptrace is required. Target selection: `pid`, or
-`package` (picks the main process) optionally with `process` (suffix such as `:BlockmanGo`).
+`package` (picks the main process) optionally with `userId` (selects a cloned instance) and
+`process` (suffix such as `:BlockmanGo`).
 
 | Method | Params | Result |
 |---|---|---|
@@ -484,7 +485,7 @@ observation, so the first tick only records a baseline.
 | `script.*` | 500 steps default / 5000 hard, nesting depth 8 (validation) / 12 (run), timeout 120 s default / 300 s max, `sleep` ≤ 60 s per step, 50 recent runs, script file ≤ 512 KiB |
 | `trigger.*` | engine tick 500 ms, `everyMs` ≥ 100, ≤ 100 recent action runs, condition mailbox timeout 2.5 s |
 | `obs.*` | 1000 events per call, 2 MiB event log rotation, 500-event ring |
-| guest management | `userId` 1–999 for virtual users, launch timeout 20 s, stop wait up to ~1 s after signalling |
+| guest management | `userId` 1-999 for virtual users, launch timeout 20 s (heartbeat wait up to 8 s), stop waits for ~1.2 s of quiet after signalling (up to 16 rounds, including not-yet-registered `<host>:p<N>` respawns whose `bpid` belonged to the guest) |
 
 ## 5. Security notes
 

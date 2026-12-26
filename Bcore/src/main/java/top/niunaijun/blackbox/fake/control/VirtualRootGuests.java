@@ -127,7 +127,7 @@ public final class VirtualRootGuests {
             JSONArray procs = new JSONArray();
             JSONArray pids = new JSONArray();
             for (JSONObject p : running) {
-                if (pkg.equals(p.optString("guestPackage", ""))) {
+                if (pkg.equals(p.optString("guestPackage", "")) && p.optInt("userId", -1) == userId) {
                     procs.put(p);
                     pids.put(p.optInt("pid", -1));
                 }

@@ -476,7 +476,7 @@ def cmd_mem(client, args):
             p["all"] = True
         if args.min_size:
             p["minSize"] = parse_addr(args.min_size)
-        res = client.call("mem.maps", p, timeout=(timeout or 30) / 1000.0)
+        res = client.call("mem.maps", p, timeout=(timeout or 30000) / 1000.0)
         if args.json:
             emit(res, True)
             return
@@ -490,7 +490,7 @@ def cmd_mem(client, args):
         p = target_params(args)
         p["addr"] = parse_addr(args.addr)
         p["length"] = args.length
-        res = client.call("mem.read", p, timeout=(timeout or 30) / 1000.0)
+        res = client.call("mem.read", p, timeout=(timeout or 30000) / 1000.0)
         data = bytes.fromhex(res.get("data", ""))
         if args.out:
             with open(args.out, "wb") as f:
@@ -552,7 +552,7 @@ def cmd_mem(client, args):
             p["limit"] = args.limit
         if args.offset:
             p["offset"] = args.offset
-        res = client.call("mem.session", p, timeout=(timeout or 30) / 1000.0)
+        res = client.call("mem.session", p, timeout=(timeout or 30000) / 1000.0)
         print_mem_page(res, args)
         return
     if sub == "close":
@@ -572,7 +572,7 @@ def cmd_mem(client, args):
         else:
             p["type"] = args.type
             p["value"] = args.value
-        res = client.call("mem.write", p, timeout=(timeout or 30) / 1000.0)
+        res = client.call("mem.write", p, timeout=(timeout or 30000) / 1000.0)
         emit(res, args.json)
         return
     if sub == "wait":
@@ -772,7 +772,10 @@ def cmd_script(client, args):
         if args.name:
             p["name"] = args.name
         if args.steps:
-            p["steps"] = load_json_arg(args.steps)
+            steps = load_json_arg(args.steps)
+            if isinstance(steps, dict):
+                steps = steps.get("steps")
+            p["steps"] = steps
         if args.vars:
             p["vars"] = load_json_arg(args.vars)
         if args.timeout:

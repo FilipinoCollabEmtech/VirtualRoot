@@ -82,9 +82,10 @@ public final class VirtualRootGuestManager {
             throw new ControlException(ControlException.GUEST_ERROR, "launch failed: no launch activity "
                     + "found or launch was rejected for " + pkg + " (user " + userId + ")");
         }
-        // Give the guest process a moment to start and write its heartbeat.
+        // Give the guest process a moment to start and write its heartbeat (cold starts can take
+        // several seconds after a force-stop).
         List<JSONObject> procs = new ArrayList<>();
-        long deadline = System.currentTimeMillis() + 2500L;
+        long deadline = System.currentTimeMillis() + 8000L;
         while (System.currentTimeMillis() < deadline) {
             procs = processesFor(pkg, userId, "");
             if (!procs.isEmpty()) {
@@ -114,6 +115,13 @@ public final class VirtualRootGuestManager {
         final String procFilter = params == null ? "" : params.optString("process", "").trim();
         final int myPid = android.os.Process.myPid();
         List<JSONObject> before = processesFor(pkg, userId, procFilter);
+        final java.util.Set<Integer> ownedBpids = new TreeSet<>();
+        for (JSONObject p : before) {
+            int bp = p.optInt("bpid", -1);
+            if (bp >= 0) {
+                ownedBpids.add(bp);
+            }
+        }
         final Throwable[] serviceError = new Throwable[1];
         runOnMain(new Runnable() {
             @Override
@@ -125,13 +133,21 @@ public final class VirtualRootGuestManager {
                 }
             }
         }, 10000L);
-        // Same-UID guest processes can be signalled directly; make sure none survive.
+        // Same-UID guest processes can be signalled directly; make sure none survive. A guest that
+        // is killed while still starting can respawn briefly (a late child, or a BlackBox process
+        // slot that restarts before it writes its first heartbeat). Keep checking for a short quiet
+        // period and also treat not-yet-registered <host>:p<N> processes whose BlackBox slot
+        // (bpid) belonged to this guest as respawns.
         List<Integer> killed = new ArrayList<>();
-        for (int round = 0; round < 4; round++) {
-            List<JSONObject> remaining = processesFor(pkg, userId, procFilter);
+        int quietRounds = 0;
+        for (int round = 0; round < 16 && quietRounds < 4; round++) {
+            List<JSONObject> remaining = processesFor(pkg, userId, procFilter, ownedBpids);
             if (remaining.isEmpty()) {
-                break;
+                quietRounds++;
+                sleepQuietly(300L);
+                continue;
             }
+            quietRounds = 0;
             boolean signalled = false;
             for (JSONObject p : remaining) {
                 int pid = p.optInt("pid", -1);
@@ -146,13 +162,17 @@ public final class VirtualRootGuestManager {
                     signalled = true;
                 } catch (Throwable ignored) {
                 }
+                int bp = p.optInt("bpid", -1);
+                if (bp >= 0) {
+                    ownedBpids.add(bp);
+                }
             }
+            sleepQuietly(250L);
             if (!signalled) {
-                break;
+                quietRounds++;
             }
-            sleepQuietly(200L);
         }
-        List<JSONObject> after = processesFor(pkg, userId, procFilter);
+        List<JSONObject> after = processesFor(pkg, userId, procFilter, ownedBpids);
         JSONArray killedArr = new JSONArray();
         for (Integer pid : killed) {
             killedArr.put(pid);
@@ -506,19 +526,36 @@ public final class VirtualRootGuestManager {
     }
 
     private static List<JSONObject> processesFor(String pkg, int userId, String procFilter) {
+        return processesFor(pkg, userId, procFilter, null);
+    }
+
+    private static List<JSONObject> processesFor(String pkg, int userId, String procFilter,
+                                                 java.util.Set<Integer> ownedBpids) {
         List<JSONObject> out = new ArrayList<>();
         for (JSONObject p : VirtualRootGuests.runningProcesses()) {
-            if (pkg == null || !pkg.equals(p.optString("guestPackage", ""))) {
+            String gpkg = p.optString("guestPackage", "");
+            if (pkg == null || !pkg.equals(gpkg)) {
+                // A <host>:p<N> process that has not written a heartbeat yet carries no guest
+                // identity; match it by its BlackBox slot only while stopping its owner.
+                if (gpkg.isEmpty() && ownedBpids != null && !ownedBpids.isEmpty()
+                        && (procFilter == null || procFilter.isEmpty())
+                        && ownedBpids.contains(p.optInt("bpid", -1))) {
+                    out.add(p);
+                }
                 continue;
             }
             int pUser = p.optInt("userId", -1);
-            if (userId >= 0 && pUser >= 0 && pUser != userId) {
+            if (userId >= 0 && pUser != userId) {
                 continue;
             }
             String gp = p.optString("guestProcess", "");
             if (procFilter != null && !procFilter.isEmpty()
                     && !gp.equals(procFilter) && !gp.endsWith(":" + procFilter)) {
                 continue;
+            }
+            int bp = p.optInt("bpid", -1);
+            if (bp >= 0 && ownedBpids != null) {
+                ownedBpids.add(bp);
             }
             out.add(p);
         }
