@@ -1,14 +1,27 @@
 # VirtualRoot Control API (v1)
 
+- **Repository:** https://github.com/FilipinoCollabEmtech/VirtualRoot
+- **Release APK (rolling latest):** https://github.com/FilipinoCollabEmtech/VirtualRoot/releases/download/latest/VirtualRoot.apk
+- **Releases page:** https://github.com/FilipinoCollabEmtech/VirtualRoot/releases
+- **Control API docs:** https://github.com/FilipinoCollabEmtech/VirtualRoot/blob/main/docs/CONTROL_API.md
+
 VirtualRoot exposes a stable, versioned JSON-RPC 2.0 control surface that runs inside the host
 app. It gives you container-level ("root-like", no real root) access to installed guest apps:
 
-- **Guest registry & process discovery** – packages, virtual ids, real host-readable data /
+- **Control API & CLI** - loopback HTTP (`GET /capabilities`, `POST /rpc`) plus an abstract Unix
+  socket, token-authenticated and gated by `readOnly` / `allowMemoryWrite`, configured in
+  `<files>/vr-debug/control-config.json` and managed from the in-app **Control Console**; CLI shim
+  `tools/vrctl.py` (`capabilities|guests|processes|fs|mem|hooks|patch|script|trigger|obs|config|log`).
+- **Guest registry & process discovery** - packages, virtual ids, real host-readable data /
   external roots, running processes (main, `:BlockmanGo`, `:ipc`, ...), `/proc/<pid>/cmdline` and
   uncapped `/proc/<pid>/maps`.
-- **Guest filesystem bridge** – list / stat / read / write / mkdir / rename / delete, chunked
+- **Guest filesystem bridge** - list / stat / read / write / mkdir / rename / delete, chunked
   push & pull, zip import/export, path resolution and change watching on every guest's data and
   external directories.
+- **Data visibility & modification** - internal guest data is real files inside VirtualRoot's
+  private sandbox (readable/writable through `fs.*`/Console, not unrooted `adb shell` or other
+  apps); external guest data is directly browsable on shared storage. Read-only by default;
+  filesystem mutations require `readOnly=false`, memory writes also require `allowMemoryWrite=true`.
 - **Memory access (read-first)** – region listing, chunked reads, value scans (byte, word, dword,
   qword, float, double, string, hex), refinement, paginated results, and guarded + verified
   writes behind three independent switches.

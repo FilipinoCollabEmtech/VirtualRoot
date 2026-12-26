@@ -4,6 +4,13 @@ Android app virtualization fork focused on modern Android compatibility and prac
 
 **In short**: Android 14+ support, Android 16 network/compat hardening, QoL improvements, and slight privacy hardening!
 
+### Links
+
+- **Repository:** https://github.com/FilipinoCollabEmtech/VirtualRoot
+- **Release APK (rolling latest):** https://github.com/FilipinoCollabEmtech/VirtualRoot/releases/download/latest/VirtualRoot.apk
+- **Releases page:** https://github.com/FilipinoCollabEmtech/VirtualRoot/releases
+- **Control API docs:** https://github.com/FilipinoCollabEmtech/VirtualRoot/blob/main/docs/CONTROL_API.md
+
 
 ## VirtualRoot control surface (container power, no real root)
 
