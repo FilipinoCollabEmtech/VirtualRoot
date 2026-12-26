@@ -246,6 +246,26 @@ Transfer names are `[A-Za-z0-9][A-Za-z0-9._-]{0,79}` without `..`; transfers are
 
 `vrctl.py fs push/pull/zip-import/zip-export` and `fs cat` handle chunking automatically.
 
+#### Where guest data is and can you see or modify it?
+
+Guest data is stored as ordinary files owned by the host app (VirtualRoot). Whether it is
+visible outside the control API depends on the scope:
+
+| Guest sees | Real host path (target Android 8.1 device) | Visible in a file manager / PC / `adb shell`? | Modify via control API? |
+|---|---|---|---|
+| `/data/data/<pkg>` (private data, scope `data`) | `/data/data/com.onebitmonochrome.blacksbbox/blackbox/data/user/<userId>/<pkg>/` | **No** - it is inside VirtualRoot's private app sandbox; other apps, file managers and unrooted `adb shell` (`run-as` requires a debuggable host) get `Permission denied` | **Yes** - `fs.list`/`fs.stat`/`fs.read` (reads are allowed in read-only mode) and `fs.write`/`fs.mkdir`/`fs.rename`/`fs.delete`/`fs.push`/`fs.zipImport`/`fs.transferWrite` (writes require `readOnly=false`), plus the in-app **Control Console** |
+| `/sdcard` and `/sdcard/Android/data/<pkg>` (scopes `external`, `externalData`) | `/storage/emulated/0/Android/data/com.onebitmonochrome.blacksbbox/files/blackbox/storage/emulated/<userId>/...` | **Yes** - real files on shared/external storage, browsable with a file manager, MTP/PC or `adb shell` (subject to normal Android storage permissions) | **Yes** - same `fs.*` methods, also when addressed by virtual path `/sdcard/...` |
+| Installed APK (scope `app`) | `/data/user/0/com.onebitmonochrome.blacksbbox/blackbox/data/user/<userId>/<pkg>/` install tree | Not directly; remove-only through the bridge | Read/list, copy via `fs.pull`/`fs.zipExport`; mutation gated as above |
+
+So: the internal `/data/data` tree is fully readable and writable **through VirtualRoot's control
+API/Console** (the files are real, not a virtual filesystem), while the guest's external storage
+is directly reachable from a file manager or PC. Control-API modification is on by default for
+reads only; set `readOnly=false` via `config.set` (or Console) to allow filesystem mutations.
+In-process memory writes additionally require `allowMemoryWrite=true` (`mem.write`, `memWrite`
+patches); reads/scans are allowed while `readOnly=true`. Guest management mutations
+(`guests.launch/stop/clearData/*User/clone`), hooks, patches, scripts, triggers and
+`obs.events.clear` follow the same `readOnly` gate.
+
 ### Memory (`mem.*`)
 
 Memory requests are executed **inside the target guest process** by the in-process debug agent

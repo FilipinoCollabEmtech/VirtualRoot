@@ -20,6 +20,14 @@ spoofing:
 - **Filesystem bridge** – list/stat/read/write/mkdir/rename/delete, chunked push/pull, zip
   import/export, path resolution and watch on virtual paths (`/data/data/<pkg>/…`,
   `/sdcard/…`, `/sdcard/Android/data/<pkg>/…`).
+- **Data visibility & modification** – guest files are real files owned by the host app:
+  external data under
+  `/storage/emulated/0/Android/data/com.onebitmonochrome.blacksbbox/files/blackbox/storage/emulated/<userId>/`
+  is browsable from a file manager/PC, while internal `/data/data` data lives in VirtualRoot's
+  private sandbox and is readable/writable through the control API/Console (`fs.*`) rather than
+  other apps or unrooted `adb shell`. Reads work in the default read-only mode; set
+  `readOnly=false` to modify files, plus `allowMemoryWrite=true` for memory writes. See
+  [docs/CONTROL_API.md](docs/CONTROL_API.md#where-guest-data-is-and-can-you-see-or-modify-it).
 - **Memory API (read-first)** – maps, chunked reads, value scans (int/float/double/string/hex),
   refine, paginated sessions, and guarded + verified writes behind explicit switches.
 - **Native hooks & patch plugins** – Dobby entry hooks on any native symbol per guest process
