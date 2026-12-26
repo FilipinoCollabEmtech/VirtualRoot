@@ -289,7 +289,7 @@ Memory requests are executed **inside the target guest process** by the in-proce
 | Method | Params | Result |
 |---|---|---|
 | `mem.maps` | target, `region?`/`filter?`, `perms?`, `all?`, `minSize?`, `offset?`, `limit?` | `maps[]` (`start`, `end`, `startHex`, `endHex`, `size`, `perms`, `readable`, `writable`, `executable`, `offset`, `dev`, `inode`, `path`), `total`, `hasMore` |
-| `mem.read` | target, `addr`, `length?` (≤ 64 KiB) | `data` (hex), `bytesRead`, `region` |
+| `mem.read` | target, `addr`, `length?` (≤ 64 KiB), `live?` | `data` (hex), `bytesRead`, `source` (`live` or `scan_snapshot`), `snapshotAgeMs?`, `snapshotSessionId?`, `region` |
 | `mem.scan` | target, `type`, `value`, `encoding?` (string), `region?`/`filter?`, `writableOnly?`, `includeSpecial?`, `start?`, `end?`, `alignment?`, `maxMatches?` (default 1 000 000, hard cap 5 000 000), `offset?`, `limit?` (≤ 2000) | `sessionId`, `total`, `matches[]` (`addr`, `addrHex`), `hasMore`, `complete`, `truncated`, `scannedBytes`, `scannedRegions`, `elapsedMs` |
 | `mem.refine` | target, `sessionId`, `mode`, `value?`, `type?`, `offset?`, `limit?` | new `sessionId` with filtered matches (old session is replaced) |
 | `mem.session` | target, `sessionId`, `offset?`, `limit?` | paginate an existing session without rescanning |
@@ -315,6 +315,17 @@ Memory writes require **all** of the following, otherwise they are rejected:
 Scan sessions live inside the guest process, keep at most 8 sessions per process (LRU), and are
 lost if the process dies. `mem.scan` is CPU-bound in the guest process; pass `timeoutMs` for large
 scans (HTTP call timeout must be at least as large).
+
+`mem.scan` and `mem.read`/`mem.maps` all use the guest process's own address space. Because ART's
+moving GC remaps (and can move or free) heap pages while a scan runs, every scanned chunk that
+produced at least one match is snapshotted inside the guest (newest 32 MiB kept, 10 minute TTL).
+`mem.read` automatically serves addresses covered by such a snapshot (`source: "scan_snapshot"`)
+even if the live page has since been moved or made non-readable, so a scan hit can be passed
+straight into `mem.read` to inspect the matched value and surrounding bytes. Pass `live: true`
+(or `vrctl.py mem read --live`) to bypass snapshots and read current memory; `mem.write`,
+`memValue` triggers and `memWrite` patches always read live memory, and a successful `mem.write`
+drops overlapping snapshots so later reads observe the written bytes. Snapshot reads are capped
+at the retained chunk boundary (up to ~1 MiB from the hit).
 
 ### Native hooks (`hooks.*`)
 
@@ -511,6 +522,7 @@ observation, so the first tick only records a baseline.
 | `fs.watch` timeout | 30 s |
 | `mem.read` ≤ 64 KiB, `mem.write` ≤ 4 KiB |
 | `mem.scan` matches | 1 000 000 default, 5 000 000 hard cap |
+| `mem.scan` read-back snapshots | 32 MiB newest chunks, 10 minute TTL, per guest process |
 | `mem.maps` page size | ≤ 5000 |
 | guest memory timeout | 10 s (maps/read/session), 60–120 s (scan/refine), 300 s cap |
 | `hooks.*` | 32 hooks per guest process, hook timeout 10 s (60 s cap) |

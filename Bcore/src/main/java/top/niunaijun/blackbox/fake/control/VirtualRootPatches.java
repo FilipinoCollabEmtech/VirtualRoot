@@ -457,6 +457,7 @@ public final class VirtualRootPatches {
         put(readParams, "pid", pid);
         put(readParams, "addr", Long.valueOf(addr));
         put(readParams, "length", len);
+        put(readParams, "live", true);
         if (dryRun) {
             JSONObject current = ControlApi.dispatch("mem.read", readParams);
             String curHex = current.optString("data", "").toLowerCase();
@@ -702,6 +703,7 @@ public final class VirtualRootPatches {
         put(readParams, "pid", pid);
         put(readParams, "addr", Long.valueOf(addr));
         put(readParams, "length", len);
+        put(readParams, "live", true);
         JSONObject current = ControlApi.dispatch("mem.read", readParams);
         String curHex = current.optString("data", "").toLowerCase();
         if (curHex.length() != before.length()) {

@@ -634,6 +634,7 @@ public final class VirtualRootTriggers {
         put(params, "action", "mem_read");
         put(params, "addr", address);
         put(params, "length", length);
+        put(params, "live", true);
         JSONObject resp = VirtualRootDebugMailbox.call(pid, "mem_read", params, 2500L);
         if (resp == null || !resp.optString("error", "").isEmpty()) {
             state.memCondInit = false;

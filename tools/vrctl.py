@@ -490,6 +490,8 @@ def cmd_mem(client, args):
         p = target_params(args)
         p["addr"] = parse_addr(args.addr)
         p["length"] = args.length
+        if getattr(args, "live", False):
+            p["live"] = True
         res = client.call("mem.read", p, timeout=(timeout or 30000) / 1000.0)
         data = bytes.fromhex(res.get("data", ""))
         if args.out:
@@ -580,6 +582,7 @@ def cmd_mem(client, args):
         p = target_params(args)
         p["addr"] = parse_addr(args.addr)
         p["length"] = args.length
+        p["live"] = True
         deadline = time.time() + (args.wait_timeout / 1000.0)
         while True:
             res = client.call("mem.read", p)
@@ -971,6 +974,7 @@ def build_parser():
     x.set_defaults(func=cmd_mem)
     x = msub.add_parser("read"); x.add_argument("addr"); add_mem_target(x)
     x.add_argument("--length", type=int, default=256); x.add_argument("--hex", action="store_true"); x.add_argument("--out", "-o")
+    x.add_argument("--live", action="store_true", help="ignore scan snapshots and read live memory")
     x.set_defaults(func=cmd_mem)
     x = msub.add_parser("scan"); add_mem_target(x)
     x.add_argument("--type", default="dword"); x.add_argument("--value", required=True); x.add_argument("--encoding")

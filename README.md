@@ -35,8 +35,9 @@ spoofing:
   other apps or unrooted `adb shell`. Reads work in the default read-only mode; set
   `readOnly=false` to modify files, plus `allowMemoryWrite=true` for memory writes. See
   [docs/CONTROL_API.md](docs/CONTROL_API.md#where-guest-data-is-and-can-you-see-or-modify-it).
-- **Memory API (read-first)** – maps, chunked reads, value scans (int/float/double/string/hex),
-  refine, paginated sessions, and guarded + verified writes behind explicit switches.
+- **Memory API (read-first)** - maps, chunked reads, value scans (int/float/double/string/hex),
+  refine, paginated sessions, scan-hit read-back snapshots (moved ART heap hits stay readable via
+  `mem.read`), and guarded + verified writes behind explicit switches.
 - **Native hooks & patch plugins** – Dobby entry hooks on any native symbol per guest process
   (hit counters + last-argument snapshots) and named patches (`memWrite`, `fsWrite`, `fsDelete`)
   with validation, backups, dry-run and one-call revert.

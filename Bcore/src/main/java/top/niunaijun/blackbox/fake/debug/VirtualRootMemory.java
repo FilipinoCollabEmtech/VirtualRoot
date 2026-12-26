@@ -46,10 +46,18 @@ public final class VirtualRootMemory {
     private static final long HARD_MAX_MATCHES = 5000000L;
     private static final int DEFAULT_PAGE = 100;
     private static final int MAX_PAGE = 2000;
+    // ART's moving GC remaps heap pages (and can move/free strings) while a scan is running, so
+    // scan hits may no longer be readable by the time a client calls mem.read. Keep the scanned
+    // chunk bytes around for matches so a hit can be read straight back (including surrounding
+    // bytes) even after the live page has been protected/unmapped.
+    private static final long SNAPSHOT_TTL_MS = 10L * 60L * 1000L;
+    private static final long SNAPSHOT_MAX_BYTES = 32L * 1024L * 1024L;
 
     private static final Object LOCK = new Object();
     private static final LinkedHashMap<String, Session> SESSIONS =
             new LinkedHashMap<String, Session>(16, 0.75f, true);
+    private static final ArrayList<Snapshot> SNAPSHOTS = new ArrayList<Snapshot>();
+    private static long sSnapshotBytes = 0L;
     private static long sIdGen = 0L;
 
     private VirtualRootMemory() {
@@ -240,7 +248,46 @@ public final class VirtualRootMemory {
         if (addr < 0) {
             throw new ControlError("addr must be >= 0");
         }
-        int length = clamp(intVal(params, "length", 256), 1, MAX_READ);
+        int requested = clamp(intVal(params, "length", 256), 1, MAX_READ);
+        boolean liveOnly = params != null && params.optBoolean("live", false);
+        if (!liveOnly) {
+            Snapshot first = null;
+            byte[] snapData = new byte[requested];
+            int copied = 0;
+            while (copied < requested) {
+                Snapshot snap = findSnapshot(addr + copied);
+                if (snap == null) {
+                    break;
+                }
+                if (first == null) {
+                    first = snap;
+                }
+                int offset = (int) ((addr + copied) - snap.base);
+                int take = Math.min(requested - copied, snap.data.length - offset);
+                if (take <= 0) {
+                    break;
+                }
+                System.arraycopy(snap.data, offset, snapData, copied, take);
+                copied += take;
+            }
+            if (copied > 0) {
+                if (copied != snapData.length) {
+                    snapData = Arrays.copyOf(snapData, copied);
+                }
+                JSONObject out = new JSONObject();
+                put(out, "addr", addr);
+                put(out, "addrHex", "0x" + Long.toHexString(addr));
+                put(out, "requested", copied);
+                put(out, "bytesRead", copied);
+                put(out, "source", "scan_snapshot");
+                put(out, "snapshotAgeMs", Math.max(0L, System.currentTimeMillis() - first.createdAt));
+                put(out, "snapshotSessionId", first.sessionId);
+                put(out, "region", regionInfo(first));
+                put(out, "data", toHex(snapData));
+                return out;
+            }
+        }
+        int length = requested;
         List<MapEntry> maps;
         try {
             maps = readMaps();
@@ -268,6 +315,7 @@ public final class VirtualRootMemory {
         put(out, "addrHex", "0x" + Long.toHexString(addr));
         put(out, "requested", length);
         put(out, "bytesRead", n);
+        put(out, "source", "live");
         put(out, "region", regionInfo(region));
         if (n > 0) {
             byte[] data = n == length ? buf : Arrays.copyOf(buf, n);
@@ -276,6 +324,85 @@ public final class VirtualRootMemory {
             put(out, "data", "");
         }
         return out;
+    }
+
+    private static void rememberSnapshot(long base, byte[] buf, int n, String sessionId, MapEntry region) {
+        if (n <= 0) {
+            return;
+        }
+        Snapshot snap = new Snapshot();
+        snap.base = base;
+        snap.data = Arrays.copyOf(buf, n);
+        snap.createdAt = System.currentTimeMillis();
+        snap.sessionId = sessionId == null ? "" : sessionId;
+        snap.regionStart = region.start;
+        snap.regionEnd = region.end;
+        snap.regionPerms = region.perms == null ? "" : region.perms;
+        snap.regionPath = region.path == null ? "" : region.path;
+        synchronized (LOCK) {
+            pruneSnapshotsLocked(System.currentTimeMillis());
+            SNAPSHOTS.add(snap);
+            sSnapshotBytes += snap.data.length;
+            while (sSnapshotBytes > SNAPSHOT_MAX_BYTES && !SNAPSHOTS.isEmpty()) {
+                Snapshot old = SNAPSHOTS.remove(0);
+                sSnapshotBytes -= old.data.length;
+            }
+            if (sSnapshotBytes < 0L) {
+                sSnapshotBytes = 0L;
+            }
+        }
+    }
+
+    private static Snapshot findSnapshot(long addr) {
+        synchronized (LOCK) {
+            long now = System.currentTimeMillis();
+            for (int i = SNAPSHOTS.size() - 1; i >= 0; i--) {
+                Snapshot s = SNAPSHOTS.get(i);
+                if (now - s.createdAt > SNAPSHOT_TTL_MS) {
+                    SNAPSHOTS.remove(i);
+                    sSnapshotBytes -= s.data.length;
+                    continue;
+                }
+                if (addr >= s.base && addr < s.base + s.data.length) {
+                    return s;
+                }
+            }
+            if (sSnapshotBytes < 0L) {
+                sSnapshotBytes = 0L;
+            }
+        }
+        return null;
+    }
+
+    /** Drop snapshots overlapping a freshly written range so later reads see the written bytes. */
+    private static void forgetSnapshots(long addr, int length) {
+        long end = addr + length;
+        synchronized (LOCK) {
+            for (int i = SNAPSHOTS.size() - 1; i >= 0; i--) {
+                Snapshot s = SNAPSHOTS.get(i);
+                long snapEnd = s.base + s.data.length;
+                if (s.base < end && addr < snapEnd) {
+                    SNAPSHOTS.remove(i);
+                    sSnapshotBytes -= s.data.length;
+                }
+            }
+            if (sSnapshotBytes < 0L) {
+                sSnapshotBytes = 0L;
+            }
+        }
+    }
+
+    private static void pruneSnapshotsLocked(long now) {
+        for (int i = SNAPSHOTS.size() - 1; i >= 0; i--) {
+            Snapshot s = SNAPSHOTS.get(i);
+            if (now - s.createdAt > SNAPSHOT_TTL_MS) {
+                SNAPSHOTS.remove(i);
+                sSnapshotBytes -= s.data.length;
+            }
+        }
+        if (sSnapshotBytes < 0L) {
+            sSnapshotBytes = 0L;
+        }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -289,6 +416,18 @@ public final class VirtualRootMemory {
         String encoding = "utf8";
         boolean numeric;
         boolean floating;
+    }
+
+    /** Retained bytes of one scanned chunk so stale scan hits remain readable. */
+    static final class Snapshot {
+        long base;
+        byte[] data;
+        long createdAt;
+        String sessionId = "";
+        long regionStart;
+        long regionEnd;
+        String regionPerms = "";
+        String regionPath = "";
     }
 
     static final class Session {
@@ -381,16 +520,27 @@ public final class VirtualRootMemory {
                                 p = (int) (a - base);
                             }
                         }
-                        while (p < stopIdx) {
-                            if (matchesAt(buf, p, pat.bytes)) {
-                                long prevRaw = pat.numeric ? rawValue(buf, p, plen) : 0L;
-                                s.add(base + p, prevRaw);
-                                if (s.count >= maxMatches) {
-                                    s.truncated = true;
-                                    break scanLoop;
+                        boolean chunkMatched = false;
+                        try {
+                            while (p < stopIdx) {
+                                if (matchesAt(buf, p, pat.bytes)) {
+                                    chunkMatched = true;
+                                    long prevRaw = pat.numeric ? rawValue(buf, p, plen) : 0L;
+                                    s.add(base + p, prevRaw);
+                                    if (s.count >= maxMatches) {
+                                        s.truncated = true;
+                                        break;
+                                    }
                                 }
+                                p += align;
                             }
-                            p += align;
+                        } finally {
+                            if (chunkMatched) {
+                                rememberSnapshot(base, buf, n, s.id, e);
+                            }
+                        }
+                        if (s.truncated) {
+                            break scanLoop;
                         }
                         s.scannedBytes += Math.min(chunkEnd - base, (long) n);
                     }
@@ -725,6 +875,7 @@ public final class VirtualRootMemory {
             if (!verified) {
                 throw new ControlError("write verification failed: after=" + toHex(after));
             }
+            forgetSnapshots(addr, data.length);
             JSONObject out = new JSONObject();
             put(out, "addr", addr);
             put(out, "addrHex", "0x" + Long.toHexString(addr));
@@ -1071,6 +1222,21 @@ public final class VirtualRootMemory {
         put(o, "endHex", "0x" + Long.toHexString(e.end));
         put(o, "perms", e.perms);
         put(o, "path", e.path);
+        return o;
+    }
+
+    private static JSONObject regionInfo(Snapshot s) {
+        JSONObject o = new JSONObject();
+        put(o, "start", s.regionStart);
+        put(o, "end", s.regionEnd);
+        put(o, "startHex", "0x" + Long.toHexString(s.regionStart));
+        put(o, "endHex", "0x" + Long.toHexString(s.regionEnd));
+        put(o, "perms", s.regionPerms);
+        put(o, "path", s.regionPath);
+        put(o, "snapshotStart", s.base);
+        put(o, "snapshotEnd", s.base + s.data.length);
+        put(o, "snapshotStartHex", "0x" + Long.toHexString(s.base));
+        put(o, "snapshotEndHex", "0x" + Long.toHexString(s.base + s.data.length));
         return o;
     }
 
